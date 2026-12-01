@@ -1,0 +1,554 @@
+extends Control
+
+const Data := preload("res://data/cards.gd")
+const Run := preload("res://scripts/run_state.gd")
+const Board := preload("res://scripts/board.gd")
+const GRID_ORIGIN := Vector2(52, 268)
+const CELL_SIZE := Vector2(232, 128)
+const GROUP_LABEL := {"crop":"作物","animal":"动物","facility":"设施","tool":"道具"}
+const GROUP_COLOR := {"crop":"#e5e9ce","animal":"#f0dfbc","facility":"#e7dbc3","tool":"#e0e7df"}
+const WEATHER_MARKS := ["☀","☁","雨","雷","旱"]
+
+var main: Control
+var state: Run
+var practice := false
+var selected := -1
+var moving := Vector2i(-1,-1)
+var rotated := false
+var message := ""
+var glows := {}
+var timer := 0.0
+var speed := 2
+var hand_faces := {}
+var hand_poses := {}
+var hand_hover := -1
+var hand_focus := -1
+
+
+func configure(game: Control, run: Run, exercise: bool) -> void:
+	main = game
+	state = run
+	practice = exercise
+	render()
+
+
+func _process(delta: float) -> void:
+	if state == null or not visible or state.phase != "running" or is_instance_valid(main.overlay):
+		return
+	timer += delta
+	if timer < 0.64 / speed:
+		return
+	timer = 0.0
+	state.step_day()
+	changed()
+
+
+func changed() -> void:
+	render()
+	if not practice:
+		main.run_changed()
+
+
+func render() -> void:
+	hand_poses.clear()
+	for uid in hand_faces:
+		var face: Panel = hand_faces[uid].face
+		if is_instance_valid(face):
+			hand_poses[uid] = [face.position, face.rotation, face.scale]
+	hand_faces.clear()
+	hand_hover = -1
+	hand_focus = -1
+	main.replace_board()
+	var root: Control = main.board
+	var paper := TextureRect.new()
+	paper.texture = main.paper_texture
+	paper.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	paper.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	main.place(paper, root, Rect2(0,0,1440,900))
+	header(root)
+	match state.phase:
+		"style": style_screen(root)
+		"development": development_screen(root)
+		"market": market_screen(root)
+		"layout", "paused", "running": grid_screen(root)
+		"settle", "preview", "ending": settlement_screen(root)
+	hand_bar(root)
+
+
+func header(root: Control) -> void:
+	main.panel(root, Rect2(0,0,1440,91), main.PINE, main.FINE_GOLD, 0)
+	main.icon(root, Rect2(39,18,55,55), "greens", "#f4d692")
+	main.brush_label(root, Rect2(108,15,435,58), "九宫田练习" if practice else "麦穗余晖 · 九宫田", 41, main.PARCHMENT)
+	if practice:
+		main.button(root, Rect2(1210,24,181,44), "进入正式游戏" if state.day >= 2 else "跳过练习", main.enter_farm, state.day >= 2)
+	else:
+		main.label(root, Rect2(877,24,157,44), main.save_status, 14, "#e4cf9c")
+		main.button(root, Rect2(1041,24,100,44), "存档", save_now)
+		main.button(root, Rect2(1153,24,105,44), "规则", show_rules)
+		main.button(root, Rect2(1270,24,121,44), "主菜单", main.save_and_return)
+	stat(root, 48, "金币", str(state.coins), "coin")
+	stat(root, 389, "饲料 / 牛粪", "%d / %d" % [state.feed,state.manure], "crate")
+	stat(root, 730, "月度进度", "%d / 4 月 · %d / 30 天" % [state.month,state.day], "calendar")
+	stat(root, 1071, "当日天气", "%s  %s" % [WEATHER_MARKS[state.weather], Data.WEATHER[state.weather]] if state.weather >= 0 else "尚未开跑", "trust")
+	var event_id := state.event_id()
+	var event: Array = Data.EVENTS[event_id]
+	main.panel(root, Rect2(48,177,1344,38), main.JADE_WASH, "#a5a780", 5)
+	if practice:
+		main.label(root, Rect2(61,180,1308,31), "选下方青菜卡 → 点击九宫格 → 开始经营。第 2 天收获即完成练习。", 16, main.GREEN)
+	else:
+		var odds: Array = Data.weather_odds(event_id)
+		var detail: String = event[2]
+		if event_id == "demand":
+			detail = "%s +30%%，%s −15%%" % [Data.card_name(state.high_demand), Data.card_name(state.low_demand)]
+		main.label(root, Rect2(61,180,1308,31), "本月 · %s   %s    ｜    晴 %d%% · 阴 %d%% · 雨 %d%% · 暴雨 %d%% · 干旱 %d%%" % ([event[0], detail] + odds), 15, main.GREEN)
+
+
+func stat(root: Control, x: int, title: String, value: String, icon_id: String) -> void:
+	var tile: Panel = main.panel(root, Rect2(x,105,321,62), main.PANEL, main.BORDER, 5)
+	main.icon(tile, Rect2(8,8,47,47), icon_id)
+	main.label(tile, Rect2(64,4,244,23), title, 13, main.MUTED)
+	main.brush_label(tile, Rect2(63,24,246,34), value, 23)
+
+
+func style_screen(root: Control) -> void:
+	main.brush_label(root, Rect2(48,226,760,58), "选择本月流派", 37)
+	main.label(root, Rect2(48,286,1300,29), "沿用流派会提升专精。切换后保留已练出的等级。", 16, main.MUTED)
+	var column := 0
+	for id in Data.STYLES:
+		var spec: Array = Data.STYLES[id]
+		var card: Panel = main.panel(root, Rect2(48 + column * 340,336,322,300), main.PANEL, main.BORDER, 7)
+		main.icon(card, Rect2(112,12,96,96), ["greens","egg","labor","crate"][column])
+		main.brush_label(card, Rect2(16,110,290,45), spec[0], 29, main.INK, HORIZONTAL_ALIGNMENT_CENTER)
+		main.paragraph(card, Rect2(22,159,278,66), spec[1], 17, main.MUTED)
+		var summary := "开局包：%s" % card_names(spec[2]) if state.month == 1 else "当前专精 Lv%d" % state.mastery(id)
+		main.label(card, Rect2(22,219,278,24), summary, 13, main.GOLD)
+		main.button(card, Rect2(20,251,282,36), "选用", apply.bind(state.choose_style.bind(id)), true)
+		column += 1
+
+
+func card_names(ids: Array) -> String:
+	var names := PackedStringArray()
+	for id in ids:
+		names.append(Data.card_name(id))
+	return "、".join(names)
+
+
+func development_screen(root: Control) -> void:
+	main.brush_label(root, Rect2(48,227,770,50), "村庄发展 · 三选一", 37)
+	for pos in Data.LINES.size():
+		var line: String = Data.LINES.keys()[pos]
+		var x := 48 + pos * 341
+		var count := state.line_count(line)
+		main.label(root, Rect2(x,291,318,27), "%s  %d 张 · %s" % [Data.LINES[line],count, "已满奖励" if count >= 3 else ("二阶奖励已生效" if count >= 2 else "两张解锁奖励")], 15)
+		main.progress(root, Rect2(x,327,318,7), count / 3.0)
+		main.label(root, Rect2(x,336,321,20), Data.LINE_REWARDS[line], 12, main.MUTED)
+	for column in state.development_offer.size():
+		var id: String = state.development_offer[column]
+		var spec: Array = Data.DEVELOPMENTS[id]
+		var card: Panel = main.panel(root, Rect2(48 + column * 452,357,440,271), main.PANEL, main.BORDER, 7)
+		main.icon(card, Rect2(25,22,52,52), "trust")
+		main.label(card, Rect2(89,22,331,22), "%s · %s" % [Data.LINES[spec[1]],"稀有" if spec[2] else "常规"], 14, main.GOLD)
+		main.brush_label(card, Rect2(89,46,331,43), spec[0], 30)
+		main.paragraph(card, Rect2(26,112,389,73), spec[3], 18)
+		main.button(card, Rect2(24,201,390,46), "选择项目", apply.bind(state.pick_development.bind(id)), true)
+
+
+func market_screen(root: Control) -> void:
+	main.brush_label(root, Rect2(48,229,743,52), "农贸市场 · 第 %d / %d 轮" % [state.market_round,state.market_total()], 37)
+	main.button(root, Rect2(947,234,222,42), "刷新候选 · 50 金币", apply.bind(state.refresh_market), false, state.refreshed or state.coins < 50)
+	main.button(root, Rect2(1185,234,207,42), "跳过 · +5 金币", apply.bind(state.skip))
+	var count := state.offer.size()
+	var width := 322 if count == 4 else 440
+	for i in count:
+		var id: String = state.offer[i]
+		var group := Data.group(id)
+		var card: Panel = main.panel(root, Rect2(48 + i * (width + 16),300,width,350), GROUP_COLOR[group], main.BORDER, 8)
+		main.icon(card, Rect2(17,16,67,67), mark(id))
+		main.label(card, Rect2(97,17,width - 103,23), GROUP_LABEL[group], 14, main.GOLD)
+		main.brush_label(card, Rect2(95,40,width - 104,47), Data.card_name(id), 35)
+		main.paragraph(card, Rect2(19,106,width - 41,131), card_details(id), 16)
+		main.button(card, Rect2(16,242,width - 32,45), "收入手牌", apply.bind(state.pick_card.bind(i)), true, state.hand.size() >= state.hand_limit())
+		main.button(card, Rect2(16,298,width - 32,36), "卖掉候选 · +10 金币", apply.bind(state.sell_card.bind(i)))
+
+
+func card_details(id: String) -> String:
+	var shape := Data.dims(id, false)
+	var size_text := "占位 %d×%d" % [shape.x,shape.y]
+	if Data.CROPS.has(id):
+		var spec: Array = Data.CROPS[id]
+		return "%s  ·  每 %d 天收获\n基准 %d，递减 %d，最低 %d\n%s" % [size_text,spec[3],spec[4],spec[5],spec[6],spec[8]]
+	if Data.ANIMALS.has(id):
+		var spec: Array = Data.ANIMALS[id]
+		var grow: int = spec[3] - int(state.developments.has("clinic"))
+		var fee := state.animal_feed() * state.feed_price() * grow
+		return "%s  ·  %d 天出栏\n出栏 %d − 饲料 %d ≈ 净 %d\n%s" % [size_text,grow,spec[4],fee,spec[4] - fee,spec[6]]
+	if Data.FACILITIES.has(id):
+		return "占位 1×1\n%s" % Data.FACILITIES[id][3]
+	return "冷却 %d 天  ·  不占地\n%s" % [Data.TOOLS[id][1],Data.TOOLS[id][3]]
+
+
+func mark(id: String) -> String:
+	match Data.group(id):
+		"crop": return id
+		"animal": return "egg"
+		"facility": return "crate"
+		_: return "labor"
+
+
+func grid_screen(root: Control) -> void:
+	main.brush_label(root, Rect2(48,220,720,44), "田块布局" if state.phase == "layout" else "九宫田 · 本月布局已锁定", 32)
+	glows.clear()
+	for row in 3:
+		for col in 3:
+			var cell := Vector2i(col,row)
+			var point := GRID_ORIGIN + Vector2(col * CELL_SIZE.x,row * CELL_SIZE.y)
+			var entry := state.board.at(cell)
+			var fill := "#e3d3ae"
+			var text := coordinate(cell) + "   空地"
+			var soil_status := "待放置" if state.phase == "layout" else ("可补位" if state.board.refill.has(cell) else "未开放补位")
+			if not entry.is_empty():
+				var id: String = entry["id"]
+				fill = GROUP_COLOR[Data.group(id)]
+				text = coordinate(cell) + "   " + Data.card_name(id)
+				soil_status = position_status(entry)
+			elif state.board.refill.has(cell):
+				fill = "#d7e6bc"
+			var tile: Panel = main.panel(root, Rect2(point, CELL_SIZE - Vector2(9,9)), fill, "#a08c61", 6)
+			if not entry.is_empty() and entry["origin"] != cell:
+				soil_status = "与 %s 相连  ·  %s" % [coordinate(entry["origin"]),soil_status]
+			var hit: Button = main.button(tile, Rect2(7,7,209,63), text, click_cell.bind(cell), entry.is_empty() and state.board.refill.has(cell), state.phase == "running")
+			if not entry.is_empty():
+				main.icon(tile, Rect2(13,18,36,36), mark(entry["id"]))
+			hit.mouse_entered.connect(preview.bind(cell))
+			hit.mouse_exited.connect(clear_preview)
+			main.label(tile, Rect2(12,71,204,23), soil_status, 13, main.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+			if not entry.is_empty() and not entry["id"] in ["barn","workshop"]:
+				main.progress(tile, Rect2(12,102,200,6), float(entry["age"]) / state.cycle(entry))
+			var glow: Panel = main.panel(tile, Rect2(4,4,215,110), "#ffffff00", "#e9d691", 5)
+			glow.hide()
+			glows[cell] = glow
+	var side: Panel = main.panel(root, Rect2(768,236,624,405), main.PANEL, main.BORDER, 7)
+	main.section_heading(side, 624, "经营进度")
+	main.progress(side, Rect2(18,55,588,11), state.day / 30.0)
+	var status := "选手牌，再点左侧格子。"
+	if state.phase == "running":
+		status = "每天自动结算，到成熟、出栏或道具就绪时暂停。"
+	elif state.phase == "paused":
+		status = "已暂停 · %s" % ("、".join(state.pause_reasons.slice(0,3)) if not state.pause_reasons.is_empty() else "可查看账本和布置补位")
+	if practice and state.day >= 2:
+		status = "练习完成：青菜已自动收获，金币已入账。"
+	main.paragraph(side, Rect2(18,77,586,57), status, 16)
+	main.label(side, Rect2(18,140,586,30), "本月净收入 %d / %d 金币 · %s Lv%d" % [state.coins - state.month_opening_gold,Data.TARGETS[state.month - 1],Data.STYLES[state.archetype][0],state.mastery(state.archetype)], 16)
+	var selection := message if not message.is_empty() else selection_hint()
+	main.paragraph(side, Rect2(18,183,586,63), selection, 16, main.GREEN)
+	main.button(side, Rect2(18,253,117,37), "旋转卡位", rotate_selection, false, state.phase == "running" or (selected < 0 and moving.x < 0))
+	main.button(side, Rect2(145,253,117,37), "取消选择", deselect, false, selected == -1 and moving.x < 0)
+	main.button(side, Rect2(274,253,130,37), "库存与日志", show_log)
+	main.button(side, Rect2(418,253,188,37), "速度 · %d×" % speed, cycle_speed)
+	if state.eggs > 0:
+		main.button(side, Rect2(18,303,164,35), "卖蛋 · +%d" % state.egg_price(), apply.bind(state.use_egg.bind(false)), false, state.phase != "paused")
+		main.button(side, Rect2(192,303,156,35), "孵化 · %d 枚" % state.eggs, apply.bind(state.use_egg.bind(true)), false, state.phase != "paused" or state.hand.size() >= state.hand_limit())
+	if state.manure > 0:
+		main.button(side, Rect2(365,303,241,35), "使用牛粪 · %d" % state.manure, select_hand.bind(-2), false, state.phase == "running")
+	var action := "开始经营" if state.phase == "layout" else ("继续经营" if state.phase == "paused" else "正在经营")
+	if practice and state.day >= 2:
+		main.button(side, Rect2(18,348,588,42), "练习完成 · 去市场", main.enter_farm, true)
+	else:
+		main.button(side, Rect2(18,348,588,42), action, start_simulation, true, state.phase == "running" or (practice and state.board.entries.is_empty()))
+		if state.phase == "layout" and state.board.entries.is_empty():
+			main.label(side, Rect2(18,307,586,32), "建议先摆一张作物或动物卡，再开始经营。", 14, main.RED)
+
+
+func coordinate(cell: Vector2i) -> String:
+	return "%s%d" % ["ABC"[cell.x],cell.y + 1]
+
+
+func position_status(entry: Dictionary) -> String:
+	var id: String = entry["id"]
+	if Data.CROPS.has(id) and entry["harvests"] > 0 and entry["age"] == 0:
+		return "刚收获 · 第 %d 茬" % entry["harvests"]
+	if id == "barn":
+		return "下月市场四选一"
+	if id == "workshop":
+		return "相邻原料加工加成"
+	if Data.ANIMALS.has(id) and state.weather >= 3 and state.phase in ["running","paused"]:
+		return "%d / %d 天 · 停滞" % [entry["age"],state.cycle(entry)]
+	return "%d / %d 天%s" % [entry["age"],state.cycle(entry)," · 虫灾" if entry["pests"] else ""]
+
+
+func selection_hint() -> String:
+	if selected == -2:
+		return "点一块作物格，把牛粪作为肥料。"
+	if moving.x >= 0:
+		return "调整 %s 的位置。旋转后再点目标格。" % coordinate(moving)
+	var card := state.hand_card(selected)
+	if card.is_empty():
+		return "空出来的动物格可以补位。摆下的牌会消耗，记得留备选。"
+	return "已选%s。%s" % [Data.card_name(card["id"]),card_details(card["id"]).replace("\n","  ")]
+
+
+func preview(cell: Vector2i) -> void:
+	clear_preview()
+	var shape := Vector2i.ONE
+	var legal := false
+	var card := state.hand_card(selected)
+	if selected == -2:
+		legal = state.tool_target_valid("fertilizer", state.board.at(cell))
+	elif moving.x >= 0:
+		var entry := state.board.at(moving)
+		shape = Data.dims(entry["id"], rotated)
+		legal = state.board.can_place(shape, cell, false, entry)
+	elif not card.is_empty():
+		if Data.TOOLS.has(card["id"]):
+			legal = state.tool_target_valid(card["id"], state.board.at(cell))
+		else:
+			shape = Data.dims(card["id"], rotated)
+			legal = state.can_place_card(selected, cell, rotated)
+	else:
+		return
+	var area := Rect2i(cell,shape)
+	for occupied in glows:
+		if area.has_point(occupied):
+			var glow: Panel = glows[occupied]
+			var edge := Color("#4f8454" if legal else "#c44f39")
+			var style := StyleBoxFlat.new()
+			style.bg_color = Color(edge,0.16)
+			style.border_color = edge
+			style.set_border_width_all(3)
+			style.set_corner_radius_all(5)
+			glow.add_theme_stylebox_override("panel",style)
+			glow.show()
+
+
+func clear_preview() -> void:
+	for glow in glows.values():
+		if is_instance_valid(glow):
+			glow.hide()
+
+
+func click_cell(cell: Vector2i) -> void:
+	message = ""
+	if selected == -2:
+		if state.use_manure(cell):
+			selected = -1
+		else:
+			message = "这格目前无法用牛粪。"
+	elif moving.x >= 0:
+		if state.move_entry(moving, cell, rotated):
+			moving = Vector2i(-1,-1)
+		else:
+			message = "位置无效：占地越界或与其他卡重叠。"
+	elif selected >= 0:
+		var card := state.hand_card(selected)
+		if not card.is_empty():
+			var good := state.use_item(selected,cell) if Data.TOOLS.has(card["id"]) else state.place_card(selected,cell,rotated)
+			if good:
+				selected = -1
+			else:
+				message = "这个位置不能使用所选卡。检查占地、冷却或补位范围。"
+	else:
+		var entry := state.board.at(cell)
+		if not entry.is_empty() and state.phase == "layout":
+			moving = entry["origin"]
+			var shape: Vector2i = entry["shape"]
+			rotated = shape != Data.dims(entry["id"], false)
+		elif not entry.is_empty():
+			message = card_details(entry["id"]).replace("\n","  ")
+	changed()
+
+
+func select_hand(uid: int) -> void:
+	selected = uid if selected != uid else -1
+	rotated = false
+	moving = Vector2i(-1,-1)
+	message = ""
+	var card := state.hand_card(uid)
+	if card.get("id") in ["fodder","abacus"]:
+		if state.use_item(uid):
+			selected = -1
+		else:
+			message = "这张道具现在无法使用。"
+	changed()
+
+
+func rotate_selection() -> void:
+	rotated = not rotated
+	message = "放置方向：%s" % ("已旋转" if rotated else "原方向")
+	render()
+
+
+func deselect() -> void:
+	selected = -1
+	moving = Vector2i(-1,-1)
+	rotated = false
+	message = ""
+	render()
+
+
+func start_simulation() -> void:
+	selected = -1
+	moving = Vector2i(-1,-1)
+	message = ""
+	apply(state.start_run)
+
+
+func cycle_speed() -> void:
+	speed = speed * 2 if speed < 4 else 1
+	render()
+
+
+func hand_bar(root: Control) -> void:
+	var tray: Panel = main.panel(root, Rect2(48,667,1344,188), main.PINE, main.FINE_GOLD, 6)
+	main.brush_label(tray, Rect2(17,10,400,31), "手牌  %d / %d" % [state.hand.size(),state.hand_limit()], 22, main.PARCHMENT)
+	if state.hand.is_empty():
+		main.label(tray, Rect2(17,49,900,47), "暂无手牌", 15, "#e4d7ab")
+	var count := state.hand.size()
+	var step := minf(125, 1140.0 / maxi(1, count - 1))
+	var left := (1344 - (count - 1) * step - 134) / 2.0
+	var interactive := state.phase in ["layout","paused"]
+	for i in count:
+		var card: Dictionary = state.hand[i]
+		var id: String = card["id"]
+		var uid: int = card["uid"]
+		var group := Data.group(id)
+		var arc := (2.0 * i - count + 1) / maxi(count - 1, 1)
+		var base := Vector2(left + i * step, 53 + 9 * arc * arc)
+		var cooldown := maxi(0, card["ready"] - state.clock())
+		var active := uid == selected
+		var edge: String = main.CINNABAR if active else main.BORDER
+		var face: Panel = main.panel(tray, Rect2(base,Vector2(134,118)), GROUP_COLOR[group], edge, 7)
+		face.pivot_offset = Vector2(67,112)
+		var style: StyleBoxFlat = face.get_theme_stylebox("panel")
+		style.set_border_width_all(3 if active else 1)
+		style.shadow_size = 4
+		style.shadow_color = Color("#1a201b66")
+		main.label(face, Rect2(10,5,112,19), GROUP_LABEL[group], 13, main.GOLD)
+		main.brush_label(face, Rect2(10,23,120,34), Data.card_name(id), 23)
+		main.icon(face, Rect2(47,59,40,40), mark(id))
+		if active or cooldown > 0:
+			main.label(face, Rect2(6,96,122,19), "已选中" if active else "冷却 %d 天" % cooldown, 13, edge, HORIZONTAL_ALIGNMENT_CENTER)
+		if cooldown > 0:
+			face.modulate = Color("#c9c8bc")
+		var tilt := deg_to_rad(4.0 * arc)
+		face.rotation = tilt
+		if hand_poses.has(uid):
+			var pose: Array = hand_poses[uid]
+			face.position = pose[0]
+			face.rotation = pose[1]
+			face.scale = pose[2]
+		hand_faces[uid] = {"face":face,"base":base,"tilt":tilt,"index":i,"tween":null}
+		# Fixed hit strips keep the pointer steady while the paintings move.
+		var hit := Button.new()
+		hit.flat = true
+		hit.self_modulate.a = 0
+		hit.tooltip_text = Data.card_name(id) + "\n" + card_details(id)
+		hit.disabled = not interactive or cooldown > 0
+		hit.focus_mode = Control.FOCUS_NONE if hit.disabled else Control.FOCUS_ALL
+		hit.mouse_default_cursor_shape = Control.CURSOR_ARROW if hit.disabled else Control.CURSOR_POINTING_HAND
+		hit.z_index = 50
+		main.place(hit,tray,Rect2(base.x,35,step if i < count - 1 else 134,145))
+		hit.mouse_entered.connect(hand_attention.bind(uid,true,false))
+		hit.mouse_exited.connect(hand_attention.bind(uid,false,false))
+		hit.focus_entered.connect(hand_attention.bind(uid,true,true))
+		hit.focus_exited.connect(hand_attention.bind(uid,false,true))
+		hit.pressed.connect(main.game_audio.click)
+		hit.pressed.connect(select_hand.bind(uid))
+	animate_hand()
+
+
+func hand_attention(uid: int, entered: bool, keyboard: bool) -> void:
+	if keyboard:
+		if entered or hand_focus == uid:
+			hand_focus = uid if entered else -1
+	elif entered or hand_hover == uid:
+		hand_hover = uid if entered else -1
+	animate_hand()
+
+
+func animate_hand() -> void:
+	var lead := hand_hover if hand_hover >= 0 else hand_focus
+	if lead < 0:
+		lead = selected
+	for uid in hand_faces:
+		var slot: Dictionary = hand_faces[uid]
+		var face: Panel = slot.face
+		var raised: bool = uid == lead or uid == selected
+		var target: Vector2 = slot.base
+		if raised:
+			target.y -= 23 if uid == lead else 15
+		elif hand_faces.has(lead):
+			var distance: int = slot.index - hand_faces[lead].index
+			target.x += signi(distance) * maxf(0, 19 - 6 * absi(distance))
+		face.z_index = 32 if uid == lead else (30 if raised else slot.index)
+		if slot.tween:
+			slot.tween.kill()
+		var tween := face.create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		slot.tween = tween
+		tween.tween_property(face,"position",target,0.15)
+		tween.tween_property(face,"rotation",0.0 if raised else slot.tilt,0.15)
+		tween.tween_property(face,"scale",Vector2.ONE * (1.06 if raised else 1.0),0.15)
+
+func settlement_screen(root: Control) -> void:
+	var ledger := state.ledger
+	var frame: Panel = main.panel(root,Rect2(48,237,1344,414),main.PANEL,main.BORDER,8)
+	main.section_heading(frame,1344,"月度账本 · 第 %d 月" % state.month)
+	var return_value: int = ledger.get("net", 0)
+	main.brush_label(frame,Rect2(29,55,673,67),"本月净收入 %d 金币" % return_value,39,main.GOLD)
+	var weather_lines := PackedStringArray()
+	for i in Data.WEATHER.size():
+		weather_lines.append("%s %d 天" % [Data.WEATHER[i],state.weather_counts[i]])
+	main.label(frame,Rect2(32,132,1256,32),"   /   ".join(weather_lines),16,main.MUTED)
+	main.paragraph(frame,Rect2(32,184,656,121),"作物 +%d  ·  动物出栏 +%d  ·  月末折算 +%d\n派生品 +%d  ·  补贴等 +%d  ·  市场卖牌 +%d\n补购饲料 −%d  ·  刷新候选 −%d" % [ledger["crop"],ledger["animal"],ledger["partial"],ledger["goods"],ledger["bonus"],ledger["market"],ledger["feed_cost"],ledger["spent"]],18)
+	if state.phase == "preview":
+		var upcoming: Array = Data.EVENTS[state.preview_next_event()]
+		var preview_frame: Panel = main.panel(frame,Rect2(716,52,596,227), main.JADE_WASH, "#a4ac83", 6)
+		main.brush_label(preview_frame,Rect2(19,22,551,49),"下月预告 · %s" % upcoming[0],33)
+		main.paragraph(preview_frame,Rect2(22,91,552,91),upcoming[2],18)
+		main.button(frame,Rect2(955,323,356,54),"挑选村庄发展",apply.bind(state.show_development),true)
+	elif state.phase == "settle":
+		main.label(frame,Rect2(718,77,587,43),"月末清场。道具留下，九格下月重新布局。",18,main.GREEN)
+		main.button(frame,Rect2(955,323,356,54),"查看年度结局" if state.month == 4 else "查看剧情与下月预告",apply.bind(state.close_ledger),true)
+
+
+func save_now() -> void:
+	main.write_save()
+	render()
+
+
+func apply(action: Callable) -> void:
+	if not action.call():
+		return
+	message = ""
+	changed()
+
+
+func show_log() -> void:
+	var frame: Panel = main.modal("库存与日志","九宫田",560)
+	main.label(frame,Rect2(32,105,596,32),"棉花 %d · 羊毛 %d · 棉布 %d · 加工品 %d" % [state.stock["cotton"].size(),state.stock["wool"].size(),state.stock["cloth"].size(),state.stock["processed"].size()],16)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	main.place(scroll,frame,Rect2(32,155,596,295))
+	var entries := VBoxContainer.new()
+	entries.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	entries.add_theme_constant_override("separation",8)
+	scroll.add_child(entries)
+	for line in state.logs:
+		var text := Label.new()
+		text.text = line
+		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		text.add_theme_color_override("font_color",Color(main.INK))
+		entries.add_child(text)
+	main.button(frame,Rect2(32,480,211,44),"出售全部仓库产品",sell_inventory,false,state.phase not in ["layout","paused"] or state.stock.values().all(func(items: Array) -> bool: return items.is_empty()))
+	main.button(frame,Rect2(459,480,169,44),"返回九宫田",main.close_modal).grab_focus()
+
+
+func sell_inventory() -> void:
+	main.close_modal()
+	apply(state.sell_inventory)
+	show_log()
+
+
+func show_rules() -> void:
+	var frame: Panel = main.modal("如何经营","九宫田",430)
+	main.paragraph(frame,Rect2(32,116,596,220),"每月选流派、从市场选五轮牌，再把手牌摆进田块。点击手牌和格子查看放置轮廓。大件可以旋转。\n\n经营开始后，田块锁定。作物自动反复收获，动物出栏后可用另一张卡补位，锄头也能清作物格。道具按天冷却。\n\n四个月结束后，只按累计金币评级。B 级 2400，A 级 3600，S 级 4800。",17)
+	main.button(frame,Rect2(459,357,169,44),"返回九宫田",main.close_modal).grab_focus()
