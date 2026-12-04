@@ -4,23 +4,22 @@ const Run := preload("res://scripts/run_state.gd")
 const BoardRun := preload("res://scenes/board_run.tscn")
 const Profile := preload("res://scripts/profile.gd")
 const GameAudio := preload("res://scripts/game_audio.gd")
-const InkPaper := preload("res://scripts/ink_paper.gd")
 const PrologueArt := preload("res://scripts/prologue_art.gd")
 const Story := preload("res://scripts/story_script.gd")
 const UiIcon := preload("res://scripts/ui_icon.gd")
-const INK := "#273831"
-const MUTED := "#554e40"
-const GOLD := "#78501d"
-const GREEN := "#2f644c"
-const RED := "#923f30"
-const CINNABAR := "#a03e2d"
-const BORDER := "#a79c82"
-const PANEL := "#f8efdbef"
-const PARCHMENT := "#fff7e5"
-const WASH := "#ede2c5"
-const PINE := "#30483d"
-const JADE_WASH := "#e4e9d1"
-const FINE_GOLD := "#b9945c"
+const INK := "#232420"
+const MUTED := "#54544e"
+const GOLD := "#795330"
+const GREEN := "#495951"
+const RED := "#874c38"
+const CINNABAR := "#86522e"
+const BORDER := "#a6a398"
+const PANEL := "#f8f7f1ee"
+const PARCHMENT := "#fbfaf5"
+const WASH := "#e8e6df"
+const PINE := "#333531"
+const JADE_WASH := "#e7e7e0"
+const FINE_GOLD := "#af8758"
 const PORTRAITS := {
  "周伯": [
   "grandpa1",
@@ -48,7 +47,6 @@ var board: Control
 var overlay: Control
 var font := SystemFont.new()
 var brush_font := SystemFont.new()
-var paper_texture: ImageTexture
 
 var prologue: Control
 var prologue_page := -1
@@ -56,7 +54,6 @@ var dialogue_kind := ""
 var dialogue_lines: Array = []
 var dialogue_chapter := ""
 var dialogue_location := -1
-var farm_window_mode := Window.MODE_WINDOWED
 var fullscreen_button: Button
 var game_audio := GameAudio.new()
 var save_status := ""
@@ -69,7 +66,6 @@ var practice_mode := false
 func _ready() -> void:
 	font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", "Arial"])
 	brush_font.font_names = PackedStringArray(["KaiTi", "STKaiti", "Kaiti SC", "SimSun", "Noto Serif CJK SC", "Microsoft YaHei UI"])
-	paper_texture = InkPaper.make_texture()
 	var village_theme := Theme.new()
 	village_theme.default_font = font
 	village_theme.set_stylebox("normal", "LineEdit", box_style(PARCHMENT, BORDER))
@@ -91,6 +87,7 @@ func _ready() -> void:
 		var candidate := Run.new()
 		if candidate.restore_state(game_data):
 			saved_game = candidate
+	install_fullscreen_control()
 	show_menu()
 
 
@@ -99,7 +96,7 @@ func box_style(fill: String, border: String, radius: int = 2) -> StyleBoxFlat:
 	style.bg_color = Color(fill)
 	style.border_color = Color(border)
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(radius)
+	style.set_corner_radius_all(mini(radius, 2))
 	style.content_margin_left = 5
 	style.content_margin_right = 5
 	return style
@@ -161,28 +158,37 @@ func progress(parent: Control, bounds: Rect2, ratio: float, pigment: String = GR
 		panel(parent, Rect2(bounds.position, Vector2(bounds.size.x * minf(1.0, ratio), bounds.size.y)), pigment, pigment, 4)
 
 
+func ink_stroke(tint: String) -> StyleBoxTexture:
+	var stroke := StyleBoxTexture.new()
+	stroke.texture = preload("res://portraits/ink_ui/stroke.png")
+	stroke.modulate_color = Color(tint)
+	for side in [SIDE_LEFT, SIDE_RIGHT]:
+		stroke.set_texture_margin(side, 12 if side == SIDE_LEFT else 20)
+		stroke.set_content_margin(side, 6)
+	for side in [SIDE_TOP, SIDE_BOTTOM]:
+		stroke.set_texture_margin(side, 6)
+		stroke.set_content_margin(side, 2)
+	return stroke
+
+
 func button(parent: Control, bounds: Rect2, title: String, action: Callable, accent: bool = false, disabled: bool = false) -> Button:
 	var node := Button.new()
 	node.text = title
 	node.disabled = disabled
 	node.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	node.add_theme_font_size_override("font_size", 15)
-	var text_color := PARCHMENT if accent else INK
+	var text_color := "#fff1d4" if accent else "#faf5e9"
 	node.add_theme_color_override("font_color", Color(text_color))
 	node.add_theme_color_override("font_hover_color", Color(text_color))
 	node.add_theme_color_override("font_pressed_color", Color(text_color))
-	node.add_theme_color_override("font_focus_color", Color(text_color))
+	node.add_theme_color_override("font_focus_color", Color("#ffdda2"))
 	node.add_theme_color_override("font_disabled_color", Color("#645c4f"))
-	var normal := box_style(CINNABAR if accent else "#f7edd7", "#733a29" if accent else "#a5926f", 5)
-	normal.border_width_bottom = 3
-	node.add_theme_stylebox_override("normal", normal)
-	node.add_theme_stylebox_override("hover", box_style("#b45037" if accent else "#edf0d9", "#773c29" if accent else GREEN, 5))
-	node.add_theme_stylebox_override("pressed", box_style("#793b2c" if accent else "#dce4c9", INK, 5))
-	node.add_theme_stylebox_override("disabled", box_style("#dfd6bf", "#b6a585", 5))
-	var focus := box_style("#ffffff00", "#5d715a")
-	focus.set_border_width_all(2)
-	focus.set_expand_margin_all(2)
-	node.add_theme_stylebox_override("focus", focus)
+	node.add_theme_font_override("font", brush_font)
+	node.add_theme_font_size_override("font_size", 18)
+	node.add_theme_stylebox_override("normal", ink_stroke("#584743" if accent else "#555451"))
+	node.add_theme_stylebox_override("hover", ink_stroke("#6f5549" if accent else "#65605a"))
+	node.add_theme_stylebox_override("pressed", ink_stroke("#423633" if accent else "#484540"))
+	node.add_theme_stylebox_override("disabled", ink_stroke("#d2d0c8"))
+	node.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	node.pressed.connect(game_audio.click)
 	node.pressed.connect(action)
 	place(node, parent, bounds)
@@ -196,21 +202,21 @@ func show_menu() -> void:
 	in_game = false
 	game_audio.play_music("title")
 	replace_board()
-	var artwork := PrologueArt.new()
+	var artwork := TextureRect.new()
+	artwork.texture = preload("res://portraits/ink_ui/river.webp")
+	artwork.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	place(artwork, board, Rect2(0, 0, 1440, 900))
-	var cover := panel(board, Rect2(83, 108, 518, 676), "#293f36f4", "#a98c57", 5)
-	panel(cover, Rect2(10, 10, 498, 656), "#ffffff00", "#9a865e", 3)
-	panel(cover, Rect2(44, 48, 51, 51), CINNABAR, FINE_GOLD, 3)
-	icon(cover, Rect2(45, 49, 49, 49), "greens", "#f4d692")
-	brush_label(cover, Rect2(37, 114, 447, 112), "麦穗余晖", 82, PARCHMENT)
-	brush_label(cover, Rect2(45, 235, 428, 38), "河湾村 · 九宫田", 26, "#e0cfa7")
-	panel(cover, Rect2(44, 299, 428, 1), FINE_GOLD, FINE_GOLD, 0)
-	var next := button(cover, Rect2(44, 333, 428, 60), "继续游戏", continue_game, true, saved_game == null)
-	var start := button(cover, Rect2(44, 456, 428, 54), "开始游戏", confirm_new_game, saved_game == null)
+	var cover := Control.new()
+	place(cover, board, Rect2(96, 122, 510, 655))
+	brush_label(cover, Rect2(32, 28, 450, 42), "河 湾 村  ·  九 宫 田", 25, GOLD)
+	brush_label(cover, Rect2(24, 74, 490, 130), "麦穗余晖", 103, INK)
+	panel(cover, Rect2(40, 222, 70, 2), FINE_GOLD, FINE_GOLD, 0)
+	var start := button(cover, Rect2(30, 291, 282, 62), "开始游戏", confirm_new_game, saved_game == null)
+	var next := button(cover, Rect2(30, 371, 282, 62), "继续游戏", continue_game, saved_game != null, saved_game == null)
 	var summary := "暂无九宫田存档" if saved_game == null else "%s  ·  %d 金币" % [saved_game.date_label(), saved_game.coins]
-	label(cover, Rect2(46, 400, 426, 33), summary, 16, "#decca2")
-	button(cover, Rect2(44, 530, 428, 48), "关闭游戏", quit_game)
+	label(cover, Rect2(44, 435, 300, 32), summary, 15, MUTED)
+	button(cover, Rect2(30, 492, 282, 54), "关闭游戏", quit_game)
 	if saved_game != null:
 		next.grab_focus()
 	else:
@@ -231,7 +237,6 @@ func continue_game() -> void:
 	if saved_game == null:
 		return
 	run = saved_game
-	farm_window_mode = get_window().mode
 	enter_farm()
 
 
@@ -272,6 +277,7 @@ func replace_board() -> void:
 		remove_child(board)
 		board.queue_free()
 	board = Control.new()
+	board.visible = not is_instance_valid(prologue)
 	place(board, self, Rect2(0, 0, 1440, 900))
 
 
@@ -280,11 +286,7 @@ func start_prologue() -> void:
 	clear_run_view()
 	run = Run.new(-1, Profile.read_mastery())
 	in_game = false
-	var window := get_window()
-	farm_window_mode = window.mode
-	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
-	if DisplayServer.get_name() != "headless":
-		window.mode = Window.MODE_FULLSCREEN
+	get_window().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	game_audio.play_music("story")
 	dialogue_kind = "opening"
 	render_dialogue(0)
@@ -326,7 +328,8 @@ func render_dialogue(page: int) -> void:
 	elif run.result == "A" or run.result == "S":
 		bg = "scene_pool"
 	var art := TextureRect.new()
-	art.texture = load("res://portraits/story/%s.webp" % bg)
+	var letter := bg.begins_with("guide_leter_")
+	art.texture = preload("res://portraits/ink_ui/river.webp") if letter else load("res://portraits/story/%s.webp" % bg)
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -339,16 +342,31 @@ func render_dialogue(page: int) -> void:
 	prologue.add_child(surface)
 	surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if is_instance_valid(board):
+		board.hide()
 		board.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 
-	if PORTRAITS.has(speaker) and not bg.begins_with("guide_leter"):
+	var speaker_in_art := bg == "scene_moon_letter" and speaker == "周伯"
+	if PORTRAITS.has(speaker) and not letter and not speaker_in_art:
 		show_portrait(speaker)
 	if dialogue_kind == "event" and run.story_queue[0] == "station_open" and page == 0:
 		show_bus()
-	if opening:
-		fullscreen_button = button(prologue, Rect2(28, 26, 128, 42), "", toggle_prologue_fullscreen)
-		fullscreen_button.tooltip_text = "也可以按 Esc 切换窗口和全屏。"
-		update_fullscreen_label()
+	if letter:
+		var entries: Array = Story.OPENING if opening else dialogue_lines
+		var key := bg.get_basename().rsplit("_",true,1)[0] + "_"
+		var first := page
+		var last := page
+		while first > 0 and str(entries[first-1][-1]).begins_with(key):
+			first -= 1
+		while last+1 < entries.size() and str(entries[last+1][-1]).begins_with(key):
+			last += 1
+		var sheet := preload("res://scripts/letter_reader.gd").new()
+		prologue.add_child(sheet)
+		sheet.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		sheet.daughter_view = key == "guide_leter_2_"
+		sheet.configure(brush_font,line,speaker,page-first+1,last-first+1,page==first)
+		sheet.navigate.connect(turn_dialogue)
+		if page > 0:
+			button(prologue,Rect2(55,806,140,42),"上一页",turn_dialogue.bind(-1))
 	if opening or ending:
 		var skip := button(prologue, Rect2(0, 0, 137, 42), "跳过序章" if opening else "跳到结算", start_training if opening else finish_ending)
 		skip.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -357,8 +375,11 @@ func render_dialogue(page: int) -> void:
 		skip.offset_top = 26
 		skip.offset_bottom = 68
 
+	if letter:
+		return
+
 	var height := 252 if choosing else 223
-	var reader := panel(prologue, Rect2(0, 0, 1060, height), "#f5ebd4fa", "#5d5943", 7)
+	var reader := panel(prologue, Rect2(0, 0, 1060, height), "#f6f5eff9", "#5d5943", 7)
 	reader.mouse_filter = Control.MOUSE_FILTER_STOP
 	reader.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	reader.offset_left = -530
@@ -441,6 +462,7 @@ func clear_prologue_page() -> void:
 		prologue.queue_free()
 		prologue = null
 		if is_instance_valid(board):
+			board.show()
 			board.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 
 
@@ -507,8 +529,6 @@ func enter_farm() -> void:
 	close_modal()
 	clear_prologue_page()
 	get_window().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
-	if DisplayServer.get_name() != "headless":
-		get_window().mode = farm_window_mode
 	practice_mode = false
 	in_game = true
 	game_audio.play_music("farm")
@@ -545,7 +565,26 @@ func run_changed() -> void:
 		write_save()
 		show_pending_event()
 
-func toggle_prologue_fullscreen() -> void:
+func install_fullscreen_control() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 10
+	add_child(layer)
+	var bar := Control.new()
+	layer.add_child(bar)
+	bar.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fullscreen_button = button(bar, Rect2(0,0,126,34), "", toggle_fullscreen)
+	fullscreen_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	fullscreen_button.offset_left = -140
+	fullscreen_button.offset_top = -38
+	fullscreen_button.offset_right = -14
+	fullscreen_button.offset_bottom = -4
+	fullscreen_button.tooltip_text = "Esc 或 F11 切换全屏"
+	update_fullscreen_label()
+	get_window().size_changed.connect(update_fullscreen_label)
+
+
+func toggle_fullscreen() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var window := get_window()
@@ -557,10 +596,10 @@ func update_fullscreen_label() -> void:
 	fullscreen_button.text = "退出全屏" if get_window().mode == Window.MODE_FULLSCREEN else "全屏展示"
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	if dialogue_kind == "opening" and is_instance_valid(prologue) and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_F11]:
 		get_viewport().set_input_as_handled()
-		toggle_prologue_fullscreen()
+		toggle_fullscreen()
 
 
 func close_modal() -> void:
@@ -581,7 +620,7 @@ func modal(title: String, tag: String, height: int) -> Panel:
 	var shade := ColorRect.new()
 	shade.color = Color(0.14, 0.18, 0.14, 0.67)
 	place(shade, overlay, Rect2(0, 0, 1440, 900))
-	var frame := panel(overlay, Rect2(390, (900 - height) / 2.0, 660, height), "#fff3d9", "#76684e", 9)
+	var frame := panel(overlay, Rect2(390, (900 - height) / 2.0, 660, height), "#f6f5ef", "#76684e", 9)
 	panel(frame, Rect2(8, 8, 644, height - 16), "#ffffff00", "#beab80", 6)
 	panel(frame, Rect2(8, 8, 644, 88), PINE, "#756746", 6)
 	brush_label(frame, Rect2(32, 14, 596, 28), tag, 19, "#e4c589")

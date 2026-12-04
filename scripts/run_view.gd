@@ -6,7 +6,7 @@ const Board := preload("res://scripts/board.gd")
 const GRID_ORIGIN := Vector2(52, 268)
 const CELL_SIZE := Vector2(232, 128)
 const GROUP_LABEL := {"crop":"作物","animal":"动物","facility":"设施","tool":"道具"}
-const GROUP_COLOR := {"crop":"#e5e9ce","animal":"#f0dfbc","facility":"#e7dbc3","tool":"#e0e7df"}
+const GROUP_COLOR := {"crop":"#e3e5dc","animal":"#eae2d6","facility":"#e2ddd3","tool":"#e0e3e1"}
 const WEATHER_MARKS := ["☀","☁","雨","雷","旱"]
 
 var main: Control
@@ -23,6 +23,7 @@ var hand_faces := {}
 var hand_poses := {}
 var hand_hover := -1
 var hand_focus := -1
+var sprout_at := Vector2i(-1,-1)
 
 
 func configure(game: Control, run: Run, exercise: bool) -> void:
@@ -61,7 +62,9 @@ func render() -> void:
 	main.replace_board()
 	var root: Control = main.board
 	var paper := TextureRect.new()
-	paper.texture = main.paper_texture
+	paper.texture = preload("res://portraits/ink_ui/river.webp")
+	paper.self_modulate = Color(1,1,1,0.18)
+	main.panel(root, Rect2(0,0,1440,900), "#f2f1eb", "#f2f1eb", 0)
 	paper.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	paper.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	main.place(paper, root, Rect2(0,0,1440,900))
@@ -158,17 +161,48 @@ func market_screen(root: Control) -> void:
 	main.button(root, Rect2(947,234,222,42), "刷新候选 · 50 金币", apply.bind(state.refresh_market), false, state.refreshed or state.coins < 50)
 	main.button(root, Rect2(1185,234,207,42), "跳过 · +5 金币", apply.bind(state.skip))
 	var count := state.offer.size()
-	var width := 322 if count == 4 else 440
+	var column := minf(375, 1336.0 / count) if count > 0 else 0.0
 	for i in count:
 		var id: String = state.offer[i]
-		var group := Data.group(id)
-		var card: Panel = main.panel(root, Rect2(48 + i * (width + 16),300,width,350), GROUP_COLOR[group], main.BORDER, 8)
-		main.icon(card, Rect2(17,16,67,67), mark(id))
-		main.label(card, Rect2(97,17,width - 103,23), GROUP_LABEL[group], 14, main.GOLD)
-		main.brush_label(card, Rect2(95,40,width - 104,47), Data.card_name(id), 35)
-		main.paragraph(card, Rect2(19,106,width - 41,131), card_details(id), 16)
-		main.button(card, Rect2(16,242,width - 32,45), "收入手牌", apply.bind(state.pick_card.bind(i)), true, state.hand.size() >= state.hand_limit())
-		main.button(card, Rect2(16,298,width - 32,36), "卖掉候选 · +10 金币", apply.bind(state.sell_card.bind(i)))
+		var x := (1440 - count * column) * 0.5 + i * column
+		var slot := Control.new()
+		main.place(slot,root,Rect2(x + (column - 160)/2,285,160,224))
+		var face := printed_face(slot,Rect2(Vector2.ZERO,slot.size),id,false)
+		face.pivot_offset = slot.size * 0.5
+		slot.mouse_entered.connect(hover_offer.bind(face,true))
+		slot.mouse_exited.connect(hover_offer.bind(face,false))
+		var info: Label = main.paragraph(root,Rect2(x+12,517,column-24,92),card_details(id),16)
+		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		info.add_theme_constant_override("line_spacing",2)
+		var half := (column-18)*0.5
+		main.button(root, Rect2(x+5,611,half,42), "收入手牌", apply.bind(state.pick_card.bind(i)), true, state.hand.size() >= state.hand_limit())
+		main.button(root, Rect2(x+half+12,611,half,42), "卖掉 · +10 金币", apply.bind(state.sell_card.bind(i)))
+
+
+func hover_offer(face: Panel, raised: bool) -> void:
+	if face.has_meta("hover_tween"):
+		var previous: Tween = face.get_meta("hover_tween")
+		previous.kill()
+	var tween := face.create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	face.set_meta("hover_tween",tween)
+	tween.tween_property(face,"position:y",-7.0 if raised else 0.0,0.14)
+	tween.tween_property(face,"scale",Vector2.ONE * (1.025 if raised else 1.0),0.14)
+
+
+func printed_face(parent: Control, bounds: Rect2, id: String, active: bool) -> Panel:
+	var face: Panel = main.panel(parent,bounds,"#f1e7cf",main.CINNABAR if active else "#978568",4)
+	var style: StyleBoxFlat = face.get_theme_stylebox("panel")
+	style.set_border_width_all(3 if active else 1)
+	style.shadow_size = 4
+	style.shadow_color = Color("#1a201b66")
+	var print := preload("res://scripts/printed_card.gd").new()
+	print.font = main.brush_font
+	print.title = Data.card_name(id)
+	print.family = Data.group(id)
+	print.caption = GROUP_LABEL[print.family]
+	print.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	main.place(print,face,Rect2(Vector2.ZERO,bounds.size))
+	return face
 
 
 func card_details(id: String) -> String:
@@ -203,7 +237,7 @@ func grid_screen(root: Control) -> void:
 			var cell := Vector2i(col,row)
 			var point := GRID_ORIGIN + Vector2(col * CELL_SIZE.x,row * CELL_SIZE.y)
 			var entry := state.board.at(cell)
-			var fill := "#e3d3ae"
+			var fill := "#e8e6df"
 			var text := coordinate(cell) + "   空地"
 			var soil_status := "待放置" if state.phase == "layout" else ("可补位" if state.board.refill.has(cell) else "未开放补位")
 			if not entry.is_empty():
@@ -212,25 +246,48 @@ func grid_screen(root: Control) -> void:
 				text = coordinate(cell) + "   " + Data.card_name(id)
 				soil_status = position_status(entry)
 			elif state.board.refill.has(cell):
-				fill = "#d7e6bc"
-			var tile: Panel = main.panel(root, Rect2(point, CELL_SIZE - Vector2(9,9)), fill, "#a08c61", 6)
+				fill = "#d8ddd2"
+			var tile: Panel = main.panel(root, Rect2(point, CELL_SIZE - Vector2(9,9)), fill, "#a7a293", 6)
 			if not entry.is_empty() and entry["origin"] != cell:
 				soil_status = "与 %s 相连  ·  %s" % [coordinate(entry["origin"]),soil_status]
-			var hit: Button = main.button(tile, Rect2(7,7,209,63), text, click_cell.bind(cell), entry.is_empty() and state.board.refill.has(cell), state.phase == "running")
+			var soil := TextureRect.new()
+			soil.texture = preload("res://portraits/ink_ui/seedbed.webp")
+			soil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			soil.flip_h = (row + col) % 2 == 1
+			soil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			main.place(soil,tile,Rect2(Vector2.ZERO,tile.size))
 			if not entry.is_empty():
-				main.icon(tile, Rect2(13,18,36,36), mark(entry["id"]))
+				if Data.CROPS.has(entry["id"]):
+					var shoots := preload("res://scripts/field_shoots.gd").new()
+					shoots.growth = clampf(float(entry["age"]) / state.cycle(entry),0,1)
+					shoots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					main.place(shoots,tile,Rect2(Vector2.ZERO,tile.size))
+					if entry["origin"] == sprout_at:
+						shoots.emergence = 0
+						shoots.create_tween().tween_property(shoots,"emergence",1.0,0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+				else:
+					main.icon(tile,Rect2(85,30,53,53),mark(entry["id"]))
+			main.panel(tile,Rect2(7,5,112,24),"#f3ead6ed","#ac997c",2)
+			main.label(tile,Rect2(12,6,107,22),text,15,main.INK)
+			if not entry.is_empty() or state.phase != "layout":
+				main.panel(tile,Rect2(8,81,205,21),"#f3ead6e0","#b4a285",1)
+				main.label(tile,Rect2(9,80,203,23),soil_status,13,main.INK,HORIZONTAL_ALIGNMENT_CENTER)
+			var hit: Button = main.button(tile,Rect2(Vector2.ZERO,tile.size),"",click_cell.bind(cell),false,state.phase=="running")
+			hit.self_modulate.a = 0
+			hit.tooltip_text = text + " · " + soil_status
+			hit.set_drag_forwarding(Callable(),can_drop_seed.bind(cell),drop_seed.bind(cell))
 			hit.mouse_entered.connect(preview.bind(cell))
 			hit.mouse_exited.connect(clear_preview)
-			main.label(tile, Rect2(12,71,204,23), soil_status, 13, main.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 			if not entry.is_empty() and not entry["id"] in ["barn","workshop"]:
 				main.progress(tile, Rect2(12,102,200,6), float(entry["age"]) / state.cycle(entry))
 			var glow: Panel = main.panel(tile, Rect2(4,4,215,110), "#ffffff00", "#e9d691", 5)
 			glow.hide()
 			glows[cell] = glow
+	sprout_at = Vector2i(-1,-1)
 	var side: Panel = main.panel(root, Rect2(768,236,624,405), main.PANEL, main.BORDER, 7)
 	main.section_heading(side, 624, "经营进度")
 	main.progress(side, Rect2(18,55,588,11), state.day / 30.0)
-	var status := "选手牌，再点左侧格子。"
+	var status := "拖动种子牌到田里播种，也可选牌后点击田块。"
 	if state.phase == "running":
 		status = "每天自动结算，到成熟、出栏或道具就绪时暂停。"
 	elif state.phase == "paused":
@@ -287,14 +344,15 @@ func selection_hint() -> String:
 	return "已选%s。%s" % [Data.card_name(card["id"]),card_details(card["id"]).replace("\n","  ")]
 
 
-func preview(cell: Vector2i) -> void:
+func preview(cell: Vector2i, drag_uid: int = -1) -> void:
 	clear_preview()
 	var shape := Vector2i.ONE
 	var legal := false
-	var card := state.hand_card(selected)
-	if selected == -2:
+	var uid := drag_uid if drag_uid >= 0 else selected
+	var card := state.hand_card(uid)
+	if uid == -2:
 		legal = state.tool_target_valid("fertilizer", state.board.at(cell))
-	elif moving.x >= 0:
+	elif drag_uid < 0 and moving.x >= 0:
 		var entry := state.board.at(moving)
 		shape = Data.dims(entry["id"], rotated)
 		legal = state.board.can_place(shape, cell, false, entry)
@@ -302,8 +360,8 @@ func preview(cell: Vector2i) -> void:
 		if Data.TOOLS.has(card["id"]):
 			legal = state.tool_target_valid(card["id"], state.board.at(cell))
 		else:
-			shape = Data.dims(card["id"], rotated)
-			legal = state.can_place_card(selected, cell, rotated)
+			shape = Data.dims(card["id"], rotated if uid == selected else false)
+			legal = state.can_place_card(uid, cell, rotated if uid == selected else false)
 	else:
 		return
 	var area := Rect2i(cell,shape)
@@ -342,6 +400,8 @@ func click_cell(cell: Vector2i) -> void:
 		var card := state.hand_card(selected)
 		if not card.is_empty():
 			var good := state.use_item(selected,cell) if Data.TOOLS.has(card["id"]) else state.place_card(selected,cell,rotated)
+			if good and Data.CROPS.has(card["id"]):
+				sprout_at = cell
 			if good:
 				selected = -1
 			else:
@@ -403,8 +463,8 @@ func hand_bar(root: Control) -> void:
 	if state.hand.is_empty():
 		main.label(tray, Rect2(17,49,900,47), "暂无手牌", 15, "#e4d7ab")
 	var count := state.hand.size()
-	var step := minf(125, 1140.0 / maxi(1, count - 1))
-	var left := (1344 - (count - 1) * step - 134) / 2.0
+	var step := minf(100, 1140.0 / maxi(1, count - 1))
+	var left := (1344 - (count - 1) * step - 100) / 2.0
 	var interactive := state.phase in ["layout","paused"]
 	for i in count:
 		var card: Dictionary = state.hand[i]
@@ -412,21 +472,14 @@ func hand_bar(root: Control) -> void:
 		var uid: int = card["uid"]
 		var group := Data.group(id)
 		var arc := (2.0 * i - count + 1) / maxi(count - 1, 1)
-		var base := Vector2(left + i * step, 53 + 9 * arc * arc)
+		var base := Vector2(left + i * step, 35 + 7 * arc * arc)
 		var cooldown := maxi(0, card["ready"] - state.clock())
 		var active := uid == selected
-		var edge: String = main.CINNABAR if active else main.BORDER
-		var face: Panel = main.panel(tray, Rect2(base,Vector2(134,118)), GROUP_COLOR[group], edge, 7)
-		face.pivot_offset = Vector2(67,112)
-		var style: StyleBoxFlat = face.get_theme_stylebox("panel")
-		style.set_border_width_all(3 if active else 1)
-		style.shadow_size = 4
-		style.shadow_color = Color("#1a201b66")
-		main.label(face, Rect2(10,5,112,19), GROUP_LABEL[group], 13, main.GOLD)
-		main.brush_label(face, Rect2(10,23,120,34), Data.card_name(id), 23)
-		main.icon(face, Rect2(47,59,40,40), mark(id))
+		var face := printed_face(tray, Rect2(base,Vector2(100,140)),id,active)
+		face.pivot_offset = Vector2(50,136)
 		if active or cooldown > 0:
-			main.label(face, Rect2(6,96,122,19), "已选中" if active else "冷却 %d 天" % cooldown, 13, edge, HORIZONTAL_ALIGNMENT_CENTER)
+			var ribbon: Panel = main.panel(face,Rect2(4,112,92,22),main.PINE,main.BORDER,1)
+			main.label(ribbon,Rect2(0,0,92,22),"已选中" if active else "冷却 %d 天" % cooldown,13,main.PARCHMENT,HORIZONTAL_ALIGNMENT_CENTER)
 		if cooldown > 0:
 			face.modulate = Color("#c9c8bc")
 		var tilt := deg_to_rad(4.0 * arc)
@@ -446,14 +499,49 @@ func hand_bar(root: Control) -> void:
 		hit.focus_mode = Control.FOCUS_NONE if hit.disabled else Control.FOCUS_ALL
 		hit.mouse_default_cursor_shape = Control.CURSOR_ARROW if hit.disabled else Control.CURSOR_POINTING_HAND
 		hit.z_index = 50
-		main.place(hit,tray,Rect2(base.x,35,step if i < count - 1 else 134,145))
+		main.place(hit,tray,Rect2(base.x,35,step if i < count - 1 else 100,145))
 		hit.mouse_entered.connect(hand_attention.bind(uid,true,false))
 		hit.mouse_exited.connect(hand_attention.bind(uid,false,false))
 		hit.focus_entered.connect(hand_attention.bind(uid,true,true))
 		hit.focus_exited.connect(hand_attention.bind(uid,false,true))
 		hit.pressed.connect(main.game_audio.click)
 		hit.pressed.connect(select_hand.bind(uid))
+		if interactive and Data.CROPS.has(id):
+			hit.set_drag_forwarding(begin_seed_drag.bind(hit,uid),Callable(),Callable())
 	animate_hand()
+
+
+func begin_seed_drag(_position: Vector2, hit: Control, uid: int) -> Variant:
+	var card := state.hand_card(uid)
+	if card.is_empty() or not Data.CROPS.has(card["id"]):
+		return null
+	var ghost := Control.new()
+	ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	printed_face(ghost,Rect2(-44,-108,88,123),card["id"],true)
+	hit.set_drag_preview(ghost)
+	return uid
+
+
+func can_drop_seed(_position: Vector2, data: Variant, cell: Vector2i) -> bool:
+	if not data is int or not Data.CROPS.has(state.hand_card(data).get("id","")):
+		return false
+	preview(cell,data)
+	return state.can_place_card(data,cell,rotated if selected == data else false)
+
+
+func drop_seed(position_in_cell: Vector2, data: Variant, cell: Vector2i) -> void:
+	if can_drop_seed(position_in_cell,data,cell):
+		if selected != data:
+			rotated = false
+		selected = data
+		moving = Vector2i(-1,-1)
+		main.game_audio.click()
+		click_cell(cell)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_DRAG_END:
+		clear_preview()
 
 
 func hand_attention(uid: int, entered: bool, keyboard: bool) -> void:
