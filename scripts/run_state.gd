@@ -28,6 +28,7 @@ var weather_counts := [0,0,0,0,0]
 var high_demand := ""
 var low_demand := ""
 var hand: Array = []
+var held_cards: Array = []
 var offer: Array = []
 var market_round := 1
 var refreshed := false
@@ -48,6 +49,7 @@ var story_queue: Array = []
 var story_page := 0
 var result := ""
 var ending_seen := false
+var final_home := ""
 var results: Array = []
 var produced_today: Dictionary = {}
 
@@ -119,6 +121,7 @@ func choose_style(style: String) -> bool:
 	elif levels[style] == 0:
 		levels[style] = maxi(1, mastery_record[style] - 1) if month == 1 else 1
 	archetype = style
+	align_hand()
 	mastery_record[style] = maxi(mastery_record[style], levels[style])
 	if month == 1:
 		for id in Data.STYLES[style][2]:
@@ -155,7 +158,7 @@ func hand_limit() -> int:
 
 
 func give_card(id: String) -> bool:
-	if hand.size() >= hand_limit():
+	if hand.size() >= hand_limit() or not allows_card(id):
 		return false
 	hand.append({"id": id, "uid": next_uid, "ready": clock()})
 	next_uid += 1
@@ -225,6 +228,33 @@ func eligible(table: Dictionary, unlock_index: int) -> Array:
 	return ids
 
 
+func allows_card(id: String) -> bool:
+	if Data.FACILITIES.has(id):
+		return archetype == "trade"
+	if archetype not in ["crop","animal"]:
+		return true
+	if Data.TOOLS.has(id):
+		if id == "abacus":
+			return true
+		return (id in ["fodder","fatten"]) == (archetype == "animal")
+	return Data.CROPS.has(id) if archetype == "crop" else Data.ANIMALS.has(id)
+
+
+func market_tools() -> Array:
+	return eligible(Data.TOOLS,2).filter(allows_card)
+
+
+func align_hand() -> void:
+	for card in hand.duplicate():
+		if not allows_card(card.id):
+			held_cards.append(card)
+			hand.erase(card)
+	for card in held_cards.duplicate():
+		if allows_card(card.id) and hand.size() < hand_limit():
+			hand.append(card)
+			held_cards.erase(card)
+
+
 func market_total() -> int:
 	return 5 + int(event_id() == "seeds")
 
@@ -239,7 +269,10 @@ func start_market() -> void:
 
 func draw_market() -> void:
 	offer.clear()
-	var pools := [eligible(Data.CROPS, 7), eligible(Data.TOOLS, 2), eligible(Data.ANIMALS, 5), eligible(Data.FACILITIES, 2)]
+	var animals := eligible(Data.ANIMALS, 5)
+	if month == 1 and archetype == "animal":
+		animals = ["chicken","sheep"]
+	var pools := [eligible(Data.CROPS,7).filter(allows_card), market_tools(), animals.filter(allows_card), eligible(Data.FACILITIES,2).filter(allows_card)]
 	var weights := [42, 25, 18, 15]
 	match archetype:
 		"crop": weights[0] += 5
@@ -262,6 +295,9 @@ func draw_market() -> void:
 			if not pools[group].is_empty():
 				for weighted in weights[group]:
 					possible.append(group)
+		if possible.is_empty():
+			offer.append(offer[rng.randi_range(0,offer.size()-1)])
+			continue
 		var group := possible[rng.randi_range(0, possible.size() - 1)]
 		var pool: Array = pools[group]
 		if group == 3 and pool.size() > 1 and pool.has("workshop") and rng.randf() < 0.55:
@@ -340,9 +376,20 @@ func place_card(uid: int, cell: Vector2i, rotated: bool = false) -> bool:
 	if not can_place_card(uid, cell, rotated):
 		return false
 	var card := hand_card(uid)
-	board.place(card["id"], Data.dims(card["id"], rotated), cell, clock())
+	var entry := board.place(card["id"], Data.dims(card["id"], rotated), cell, clock())
+	if Data.ANIMALS.has(card["id"]):
+		entry["in_nest"] = true
 	hand.erase(card)
 	note("%s已上场，手牌消耗 1 张。" % Data.card_name(card["id"]))
+	return true
+
+
+func hatch_nest(cell: Vector2i) -> bool:
+	var entry := board.at(cell)
+	if phase not in ["layout","paused"] or not entry.get("in_nest",false):
+		return false
+	entry["in_nest"] = false
+	note("%s已孵化入栏。" % Data.card_name(entry.id))
 	return true
 
 
@@ -474,6 +521,8 @@ func harvest(entry: Dictionary, fraction: float = 1.0) -> void:
 		base += level - 1
 	var decay := maxi(0, spec[5] - int(developments.has("technician")))
 	var gain := float(maxi(spec[6], base - decay * decay_count))
+	if entry["intercrop"]:
+		gain += 40 * mini(4,neighbors.filter(func(other): return Data.CROPS.has(other.id)).size())
 	var kinds := crop_names()
 	for neighbor in neighbors:
 		if neighbor["id"] == "soy":
@@ -513,7 +562,7 @@ func harvest(entry: Dictionary, fraction: float = 1.0) -> void:
 	if developments.has("greenhouse") and area.get_area() == 1:
 		factor += 0.20
 	if archetype == "mixed":
-		if neighbors.any(func(other: Dictionary) -> bool: return Data.ANIMALS.has(other["id"])):
+		if neighbors.any(func(other: Dictionary) -> bool: return Data.ANIMALS.has(other["id"]) and not other.get("in_nest",false)):
 			factor += [0.10,0.15,0.20][level - 1]
 		factor += [0.0,0.05,0.08][level - 1]
 	var earned := maxi(0, roundi(gain * factor * price_rate() * fraction))
@@ -527,6 +576,7 @@ func harvest(entry: Dictionary, fraction: float = 1.0) -> void:
 			produce("processed", area)
 	entry["age"] = 0
 	entry["harvests"] += 1
+	entry["ripe_day"] = clock()
 	pause_reasons.append("%s收获 +%d 金币" % [spec[0], earned])
 	note(pause_reasons[-1])
 
@@ -540,7 +590,7 @@ func feed_price() -> int:
 
 
 func animal_count() -> int:
-	return board.entries.filter(func(item: Dictionary) -> bool: return Data.ANIMALS.has(item["id"])).size()
+	return board.entries.filter(func(item: Dictionary) -> bool: return Data.ANIMALS.has(item["id"]) and not item.get("in_nest",false)).size()
 
 
 func animal_payout(entry: Dictionary, active_count: int, fraction: float = 1.0) -> int:
@@ -562,7 +612,7 @@ func animal_payout(entry: Dictionary, active_count: int, fraction: float = 1.0) 
 func tick_animals() -> void:
 	var active := animal_count()
 	for entry in board.entries.duplicate():
-		if not Data.ANIMALS.has(entry["id"]):
+		if not Data.ANIMALS.has(entry["id"]) or entry.get("in_nest",false):
 			continue
 		entry["age"] += 1
 		var id: String = entry["id"]
@@ -586,7 +636,8 @@ func ship(entry: Dictionary, active_count: int) -> void:
 	var id: String = entry["id"]
 	var payout := animal_payout(entry, active_count)
 	earn(payout, "animal")
-	eggs += int(id == "chicken") + int(archetype == "animal" and mastery("animal") >= 3)
+	if id == "chicken":
+		eggs += 1 + int(archetype == "animal" and mastery("animal") >= 3)
 	board.remove(entry)
 	pause_reasons.append("%s出栏 +%d 金币，可补位" % [Data.card_name(id), payout])
 	note(pause_reasons[-1])
@@ -598,7 +649,7 @@ func egg_price() -> int:
 
 
 func use_egg(hatch: bool) -> bool:
-	if phase != "paused" or eggs <= 0 or (hatch and hand.size() >= hand_limit()):
+	if phase != "paused" or eggs <= 0 or (hatch and (hand.size() >= hand_limit() or not allows_card("chicken"))):
 		return false
 	eggs -= 1
 	if not hatch:
@@ -657,23 +708,23 @@ func tick_daily_bonus() -> void:
 
 
 func give_random_tool() -> void:
-	var tools := eligible(Data.TOOLS, 2)
+	var tools := market_tools()
 	if give_card(tools[rng.randi_range(0, tools.size() - 1)]):
 		note("获得一张道具卡。")
 
 
 func tool_target_valid(id: String, entry: Dictionary) -> bool:
 	if id in ["abacus","fodder"]:
-		return id != "abacus" or not abacus
+		return entry.is_empty() and (id != "abacus" or not abacus)
 	if entry.is_empty():
 		return false
 	var crop := Data.CROPS.has(entry["id"])
-	var animal := Data.ANIMALS.has(entry["id"])
+	var animal: bool = Data.ANIMALS.has(entry["id"]) and not entry.get("in_nest",false)
 	match id:
 		"fertilizer": return crop and entry["fertilized"] < (2 if archetype == "crop" and mastery("crop") == 3 else 1) and cycle(entry) > 1
 		"pesticide", "herbicide": return crop
 		"fatten": return animal and not entry["fattened"]
-		"intercrop": return animal and not entry["intercrop"]
+		"intercrop": return (crop if archetype == "crop" else (crop or animal)) and not entry["intercrop"]
 		"hoe": return crop and hand.any(func(card: Dictionary) -> bool: return Data.CROPS.has(card["id"]))
 		"sickle": return crop and entry["age"] > 0
 	return false
@@ -684,10 +735,15 @@ func use_item(uid: int, target: Vector2i = Vector2i(-1, -1)) -> bool:
 	if phase not in ["paused","layout"] or card.is_empty() or not Data.TOOLS.has(card["id"]) or card["ready"] > clock():
 		return false
 	var id: String = card["id"]
+	if id in ["fodder","abacus"] and target != Vector2i(-1,-1):
+		return false
 	var entry := board.at(target)
 	if not tool_target_valid(id, entry):
 		return false
-	card["ready"] = clock() + Data.TOOLS[id][1]
+	if id in ["fertilizer","fatten"]:
+		hand.erase(card)
+	else:
+		card["ready"] = clock() + Data.TOOLS[id][1]
 	match id:
 		"fodder": feed += 12
 		"abacus": abacus = true
@@ -760,6 +816,7 @@ func settle_month() -> Dictionary:
 	earn(200 * int(event_id() == "subsidy") + 150 * int(developments.has("square")), "bonus")
 	barn_next = board.entries.any(func(entry: Dictionary) -> bool: return entry["id"] == "barn")
 	board.clear_all()
+	held_cards = held_cards.filter(func(card): return Data.TOOLS.has(card.id))
 	hand = hand.filter(func(card: Dictionary) -> bool: return Data.TOOLS.has(card["id"]))
 	ledger["net"] = coins - month_opening_gold
 	ledger["weather"] = weather_counts.duplicate()
@@ -801,7 +858,7 @@ func ending() -> String:
 
 
 func save_state() -> Dictionary:
-	var state := {"rng_state": rng.state, "grid": board.entries, "refill": board.refill, "crop_refill": board.crop_refill}
+	var state := {"rng_state": rng.state, "grid": board.entries, "refill": board.refill, "crop_refill": board.crop_refill, "held_cards":held_cards, "final_home": final_home}
 	for field in SAVE_FIELDS:
 		state[field] = get(field)
 	return state.duplicate(true)
@@ -817,10 +874,19 @@ func restore_state(state: Dictionary) -> bool:
 		return false
 	for field in SAVE_FIELDS:
 		set(field, state[field])
+	final_home = state.get("final_home","") if state.get("final_home","") in ["stay","city"] else ""
 	board.entries.assign(state["grid"])
 	board.refill.assign(state["refill"])
 	board.crop_refill.assign(state.get("crop_refill", []))
 	rng.state = state["rng_state"]
+	held_cards = state.get("held_cards",[]).duplicate(true)
+	for card in hand + held_cards:
+		if card["id"] in ["fertilizer","fatten"]:
+			card["ready"] = -1
+	if phase != "style":
+		align_hand()
+	if phase == "market" and offer.any(func(id): return not allows_card(id)):
+		draw_market()
 	if phase == "running":
 		phase = "paused"
 		pause_reasons = ["已读档，继续经营即可推进"]

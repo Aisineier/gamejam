@@ -79,13 +79,16 @@ func render() -> void:
 
 
 func header(root: Control) -> void:
-	main.panel(root, Rect2(0,0,1440,91), main.PINE, main.FINE_GOLD, 0)
-	main.icon(root, Rect2(39,18,55,55), "greens", "#f4d692")
-	main.brush_label(root, Rect2(108,15,435,58), "九宫田练习" if practice else "麦穗余晖 · 九宫田", 41, main.PARCHMENT)
+	var margin := TextureRect.new()
+	margin.texture = preload("res://portraits/ink_ui/harvest_margin.webp")
+	margin.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	main.place(margin,root,Rect2(0,0,1440,900))
+	main.brush_label(root, Rect2(108,15,435,58), "九宫田练习" if practice else "麦穗余晖 · 九宫田", 41, main.INK)
 	if practice:
 		main.button(root, Rect2(1210,24,181,44), "进入正式游戏" if state.day >= 2 else "跳过练习", main.enter_farm, state.day >= 2)
 	else:
-		main.label(root, Rect2(877,24,157,44), main.save_status, 14, "#e4cf9c")
+		main.label(root, Rect2(877,24,157,44), main.save_status, 14, main.GOLD)
 		main.button(root, Rect2(1041,24,100,44), "存档", save_now)
 		main.button(root, Rect2(1153,24,105,44), "规则", show_rules)
 		main.button(root, Rect2(1270,24,121,44), "主菜单", main.save_and_return)
@@ -95,7 +98,7 @@ func header(root: Control) -> void:
 	stat(root, 1071, "当日天气", "%s  %s" % [WEATHER_MARKS[state.weather], Data.WEATHER[state.weather]] if state.weather >= 0 else "尚未开跑", "trust")
 	var event_id := state.event_id()
 	var event: Array = Data.EVENTS[event_id]
-	main.panel(root, Rect2(48,177,1344,38), main.JADE_WASH, "#a5a780", 5)
+	main.panel(root, Rect2(48,189,4,13), main.CINNABAR, main.CINNABAR, 1)
 	if practice:
 		main.label(root, Rect2(61,180,1308,31), "选下方青菜卡 → 点击九宫格 → 开始经营。第 2 天收获即完成练习。", 16, main.GREEN)
 	else:
@@ -107,25 +110,38 @@ func header(root: Control) -> void:
 
 
 func stat(root: Control, x: int, title: String, value: String, icon_id: String) -> void:
-	var tile: Panel = main.panel(root, Rect2(x,105,321,62), main.PANEL, main.BORDER, 5)
+	var tile := Control.new()
+	tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	main.place(tile,root,Rect2(x,105,321,62))
 	main.icon(tile, Rect2(8,8,47,47), icon_id)
 	main.label(tile, Rect2(64,4,244,23), title, 13, main.MUTED)
 	main.brush_label(tile, Rect2(63,24,246,34), value, 23)
 
 
 func style_screen(root: Control) -> void:
-	main.brush_label(root, Rect2(48,226,760,58), "选择本月流派", 37)
-	main.label(root, Rect2(48,286,1300,29), "沿用流派会提升专精。切换后保留已练出的等级。", 16, main.MUTED)
+	main.brush_label(root, Rect2(48,226,760,58), "选择本月重点发展方向", 37)
+	main.label(root, Rect2(48,286,1300,29), "延续上月的发展方向可提升专精等级，改选其他方向也会保留已有等级。", 16, main.MUTED)
 	var column := 0
 	for id in Data.STYLES:
 		var spec: Array = Data.STYLES[id]
-		var card: Panel = main.panel(root, Rect2(48 + column * 340,336,322,300), main.PANEL, main.BORDER, 7)
-		main.icon(card, Rect2(112,12,96,96), ["greens","egg","labor","crate"][column])
-		main.brush_label(card, Rect2(16,110,290,45), spec[0], 29, main.INK, HORIZONTAL_ALIGNMENT_CENTER)
-		main.paragraph(card, Rect2(22,159,278,66), spec[1], 17, main.MUTED)
+		var card := Control.new()
+		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		main.place(card,root,Rect2(48 + column * 340,326,322,324))
+		var art := TextureRect.new()
+		art.texture = load("res://portraits/ink_ui/style_%s.webp" % id)
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var wash := CanvasItemMaterial.new()
+		wash.blend_mode = CanvasItemMaterial.BLEND_MODE_MUL
+		art.material = wash
+		main.place(art,card,Rect2(20,2,282,146))
+		main.brush_label(card, Rect2(16,153,290,43), spec[0], 31, main.INK, HORIZONTAL_ALIGNMENT_CENTER)
+		var description: Label = main.paragraph(card, Rect2(10,205,302,42), spec[1], 17, main.MUTED)
+		description.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		var summary := "开局包：%s" % card_names(spec[2]) if state.month == 1 else "当前专精 Lv%d" % state.mastery(id)
-		main.label(card, Rect2(22,219,278,24), summary, 13, main.GOLD)
-		main.button(card, Rect2(20,251,282,36), "选用", apply.bind(state.choose_style.bind(id)), true)
+		main.label(card, Rect2(8,253,306,24), summary, 15, main.GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+		main.button(card, Rect2(44,280,234,40), "选用", apply.bind(state.choose_style.bind(id)), true)
 		column += 1
 
 
@@ -218,13 +234,15 @@ func card_details(id: String) -> String:
 		return "%s  ·  %d 天出栏\n出栏 %d − 饲料 %d ≈ 净 %d\n%s" % [size_text,grow,spec[4],fee,spec[4] - fee,spec[6]]
 	if Data.FACILITIES.has(id):
 		return "占位 1×1\n%s" % Data.FACILITIES[id][3]
+	if id in ["fertilizer","fatten"]:
+		return "一次性 · 不占地\n%s" % Data.TOOLS[id][3]
 	return "冷却 %d 天  ·  不占地\n%s" % [Data.TOOLS[id][1],Data.TOOLS[id][3]]
 
 
 func mark(id: String) -> String:
 	match Data.group(id):
 		"crop": return id
-		"animal": return "egg"
+		"animal": return "livestock"
 		"facility": return "crate"
 		_: return "labor"
 
@@ -250,23 +268,31 @@ func grid_screen(root: Control) -> void:
 			var tile: Panel = main.panel(root, Rect2(point, CELL_SIZE - Vector2(9,9)), fill, "#a7a293", 6)
 			if not entry.is_empty() and entry["origin"] != cell:
 				soil_status = "与 %s 相连  ·  %s" % [coordinate(entry["origin"]),soil_status]
-			var soil := TextureRect.new()
-			soil.texture = preload("res://portraits/ink_ui/seedbed.webp")
-			soil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			soil.flip_h = (row + col) % 2 == 1
-			soil.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			main.place(soil,tile,Rect2(Vector2.ZERO,tile.size))
 			if not entry.is_empty():
-				if Data.CROPS.has(entry["id"]):
-					var shoots := preload("res://scripts/field_shoots.gd").new()
-					shoots.growth = clampf(float(entry["age"]) / state.cycle(entry),0,1)
-					shoots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-					main.place(shoots,tile,Rect2(Vector2.ZERO,tile.size))
-					if entry["origin"] == sprout_at:
-						shoots.emergence = 0
-						shoots.create_tween().tween_property(shoots,"emergence",1.0,0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-				else:
-					main.icon(tile,Rect2(85,30,53,53),mark(entry["id"]))
+				var id: String = entry.id
+				var symbol := id
+				if Data.CROPS.has(id):
+					var soil := TextureRect.new()
+					soil.texture = preload("res://portraits/ink_ui/seedbed.webp")
+					soil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+					soil.flip_h = (row+col)%2 == 1
+					soil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					main.place(soil,tile,Rect2(Vector2.ZERO,tile.size))
+					if entry.get("ripe_day",-1) != state.clock():
+						symbol = "seeds" if entry.age == 0 else "shoots"
+				elif entry.get("in_nest",false):
+					symbol = "nest"
+					soil_status = "点击孵化 · " + Data.card_name(id)
+				var art := TextureRect.new()
+				art.texture = load("res://portraits/field/%s.webp" % symbol)
+				art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				main.place(art,tile,Rect2(59,13,105,68))
+				if entry.origin == sprout_at:
+					art.pivot_offset = Vector2(52,65)
+					art.scale = Vector2.ONE * 0.55
+					art.create_tween().tween_property(art,"scale",Vector2.ONE,0.23)
 			main.panel(tile,Rect2(7,5,112,24),"#f3ead6ed","#ac997c",2)
 			main.label(tile,Rect2(12,6,107,22),text,15,main.INK)
 			if not entry.is_empty() or state.phase != "layout":
@@ -287,7 +313,7 @@ func grid_screen(root: Control) -> void:
 	var side: Panel = main.panel(root, Rect2(768,236,624,405), main.PANEL, main.BORDER, 7)
 	main.section_heading(side, 624, "经营进度")
 	main.progress(side, Rect2(18,55,588,11), state.day / 30.0)
-	var status := "拖动种子牌到田里播种，也可选牌后点击田块。"
+	var status := "拖牌到空格布置；动物落在蛋窝，点击蛋窝孵化。"
 	if state.phase == "running":
 		status = "每天自动结算，到成熟、出栏或道具就绪时暂停。"
 	elif state.phase == "paused":
@@ -304,7 +330,7 @@ func grid_screen(root: Control) -> void:
 	main.button(side, Rect2(418,253,188,37), "速度 · %d×" % speed, cycle_speed)
 	if state.eggs > 0:
 		main.button(side, Rect2(18,303,164,35), "卖蛋 · +%d" % state.egg_price(), apply.bind(state.use_egg.bind(false)), false, state.phase != "paused")
-		main.button(side, Rect2(192,303,156,35), "孵化 · %d 枚" % state.eggs, apply.bind(state.use_egg.bind(true)), false, state.phase != "paused" or state.hand.size() >= state.hand_limit())
+		main.button(side, Rect2(192,303,156,35), "孵化 · %d 枚" % state.eggs, apply.bind(state.use_egg.bind(true)), false, state.phase != "paused" or not state.allows_card("chicken") or state.hand.size() >= state.hand_limit())
 	if state.manure > 0:
 		main.button(side, Rect2(365,303,241,35), "使用牛粪 · %d" % state.manure, select_hand.bind(-2), false, state.phase == "running")
 	var action := "开始经营" if state.phase == "layout" else ("继续经营" if state.phase == "paused" else "正在经营")
@@ -400,15 +426,18 @@ func click_cell(cell: Vector2i) -> void:
 		var card := state.hand_card(selected)
 		if not card.is_empty():
 			var good := state.use_item(selected,cell) if Data.TOOLS.has(card["id"]) else state.place_card(selected,cell,rotated)
-			if good and Data.CROPS.has(card["id"]):
+			if good and not Data.TOOLS.has(card["id"]):
 				sprout_at = cell
 			if good:
 				selected = -1
 			else:
-				message = "这个位置不能使用所选卡。检查占地、冷却或补位范围。"
+				message = "肥料只能施给符合条件的作物。" if card["id"] == "fertilizer" else "这个位置不能使用所选卡。检查占地、冷却或补位范围。"
 	else:
 		var entry := state.board.at(cell)
-		if not entry.is_empty() and state.phase == "layout":
+		if state.hatch_nest(cell):
+			sprout_at = entry.origin
+			message = "%s已入栏。" % Data.card_name(entry.id)
+		elif not entry.is_empty() and state.phase == "layout":
 			moving = entry["origin"]
 			var shape: Vector2i = entry["shape"]
 			rotated = shape != Data.dims(entry["id"], false)
@@ -425,6 +454,8 @@ func select_hand(uid: int) -> void:
 	var card := state.hand_card(uid)
 	if card.get("id") in ["fodder","abacus"]:
 		if state.use_item(uid):
+			if card["id"] == "fodder":
+				message = "动物饲料已入库 +12，存栏动物按天取食。"
 			selected = -1
 		else:
 			message = "这张道具现在无法使用。"
@@ -458,10 +489,12 @@ func cycle_speed() -> void:
 
 
 func hand_bar(root: Control) -> void:
-	var tray: Panel = main.panel(root, Rect2(48,667,1344,188), main.PINE, main.FINE_GOLD, 6)
-	main.brush_label(tray, Rect2(17,10,400,31), "手牌  %d / %d" % [state.hand.size(),state.hand_limit()], 22, main.PARCHMENT)
+	var tray := Control.new()
+	tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	main.place(tray,root,Rect2(48,667,1344,188))
+	main.brush_label(tray, Rect2(17,10,400,31), "手牌  %d / %d" % [state.hand.size(),state.hand_limit()], 22, main.INK)
 	if state.hand.is_empty():
-		main.label(tray, Rect2(17,49,900,47), "暂无手牌", 15, "#e4d7ab")
+		main.label(tray, Rect2(17,49,900,47), "暂无手牌", 15, main.MUTED)
 	var count := state.hand.size()
 	var step := minf(100, 1140.0 / maxi(1, count - 1))
 	var left := (1344 - (count - 1) * step - 100) / 2.0
@@ -506,14 +539,14 @@ func hand_bar(root: Control) -> void:
 		hit.focus_exited.connect(hand_attention.bind(uid,false,true))
 		hit.pressed.connect(main.game_audio.click)
 		hit.pressed.connect(select_hand.bind(uid))
-		if interactive and Data.CROPS.has(id):
+		if interactive and not Data.TOOLS.has(id):
 			hit.set_drag_forwarding(begin_seed_drag.bind(hit,uid),Callable(),Callable())
 	animate_hand()
 
 
 func begin_seed_drag(_position: Vector2, hit: Control, uid: int) -> Variant:
 	var card := state.hand_card(uid)
-	if card.is_empty() or not Data.CROPS.has(card["id"]):
+	if card.is_empty() or Data.TOOLS.has(card["id"]):
 		return null
 	var ghost := Control.new()
 	ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -523,7 +556,7 @@ func begin_seed_drag(_position: Vector2, hit: Control, uid: int) -> Variant:
 
 
 func can_drop_seed(_position: Vector2, data: Variant, cell: Vector2i) -> bool:
-	if not data is int or not Data.CROPS.has(state.hand_card(data).get("id","")):
+	if not data is int or state.hand_card(data).is_empty() or Data.TOOLS.has(state.hand_card(data).id):
 		return false
 	preview(cell,data)
 	return state.can_place_card(data,cell,rotated if selected == data else false)
@@ -638,5 +671,5 @@ func sell_inventory() -> void:
 
 func show_rules() -> void:
 	var frame: Panel = main.modal("如何经营","九宫田",430)
-	main.paragraph(frame,Rect2(32,116,596,220),"每月选流派、从市场选五轮牌，再把手牌摆进田块。点击手牌和格子查看放置轮廓。大件可以旋转。\n\n经营开始后，田块锁定。作物自动反复收获，动物出栏后可用另一张卡补位，锄头也能清作物格。道具按天冷却。\n\n四个月结束后，只按累计金币评级。B 级 2400，A 级 3600，S 级 4800。",17)
+	main.paragraph(frame,Rect2(32,116,596,220),"每月先选定重点发展方向，再到市场选五轮牌，再把手牌摆进田块。点击手牌和格子查看放置轮廓。大件可以旋转。\n\n经营开始后，田块锁定。作物自动反复收获，动物出栏后可用另一张卡补位，锄头也能清作物格。肥料、育肥散成功使用后消耗一张，其他道具按天冷却。\n\n四个月结束后，只按累计金币评级。B 级 2400，A 级 3600，S 级 4800。",17)
 	main.button(frame,Rect2(459,357,169,44),"返回九宫田",main.close_modal).grab_focus()

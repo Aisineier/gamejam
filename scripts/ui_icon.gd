@@ -24,6 +24,8 @@ func _draw() -> void:
 			draw_rect(Rect2(19, 28, 26, 19), Color("#f1dfab"))
 			for x in [25, 39]:
 				stroke(Vector2(x, 13), Vector2(x, 23), Color("#a97053"), 4)
+		"livestock":
+			draw_colored_polygon(PackedVector2Array([Vector2(12,17),Vector2(24,23),Vector2(40,23),Vector2(52,17),Vector2(45,32),Vector2(38,31),Vector2(38,45),Vector2(32,51),Vector2(25,45),Vector2(25,31),Vector2(19,32)]),pigment)
 		"egg":
 			draw_set_transform(Vector2(size.x * 0.5, size.y * 0.52), -0.20, size / Vector2(64, 64) * Vector2(0.83, 1.19))
 			draw_circle(Vector2.ZERO, 20, Color("#d5ad72"), true, -1.0, true)

@@ -29,21 +29,21 @@ const FACILITIES := {
 	"barn":["谷仓",0,2,"在场至月末，下月市场四选一"],
 }
 const TOOLS := {
-	"fertilizer":["肥料",8,1,"缩短目标作物 1 天，每株有使用上限"],
-	"fodder":["草料",5,1,"饲料 +12"],
-	"fatten":["育肥散",10,2,"动物推进一半生长，每只限用一次"],
+	"fertilizer":["肥料",0,1,"缩短目标作物 1 天，每株有使用上限"],
+	"fodder":["草料",5,1,"点击入库：动物饲料 +12，由存栏动物每日取食"],
+	"fatten":["育肥散",0,2,"动物推进一半生长，每只限用一次"],
 	"pesticide":["杀虫剂",6,2,"免疫接下来 2 次虫灾"],
 	"herbicide":["除草剂",10,2,"目标及左右格的作物免疫 3 次递减"],
-	"intercrop":["套种图册",10,3,"动物出栏时按四邻作物每种位置 +40，最多 4 个"],
+	"intercrop":["套种图册",10,3,"目标作物收获或动物出栏时，每个相邻作物格 +40，最多 4 个"],
 	"abacus":["算盘",12,3,"本月剩余时间所有售价 +8%，效果不叠加"],
 	"hoe":["锄头",8,3,"铲除作物并开放原地补种，需有备用作物"],
 	"sickle":["镰刀",10,4,"立即按当前进度收一茬，再重新计时"],
 }
 const STYLES := {
-	"crop":["作物流","反复收获，高专精可延缓递减",["greens","greens","fertilizer"],["industry"]],
-	"animal":["动物流","出栏后轮转空格，扩大养殖协同",["chicken","sheep"],["welfare"]],
-	"mixed":["混养流","种粮供饲料，作物靠近动物增收",["corn","chicken","fertilizer"],["industry","welfare"]],
-	"trade":["贸易流","棉花和羊毛织布，加工台提高售价",["workshop","cotton","cotton","sheep"],["market"]],
+	"crop":["作物种植","反复收获，高专精可延缓递减",["greens","greens","fertilizer"],["industry"]],
+	"animal":["畜禽养殖","出栏后轮转空格，扩大养殖协同",["chicken","sheep"],["welfare"]],
+	"mixed":["种养结合","种粮供饲料，作物靠近动物增收",["corn","chicken","fertilizer"],["industry","welfare"]],
+	"trade":["加工贸易","棉花和羊毛织布，加工台提高售价",["workshop","cotton","cotton","sheep"],["market"]],
 }
 const LINES := {"infra":"基建","industry":"产业","market":"市场","welfare":"民生"}
 const LINE_REWARDS := {

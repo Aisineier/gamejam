@@ -299,7 +299,8 @@ func render_dialogue(page: int) -> void:
 	var ending := dialogue_kind == "ending"
 	var total := Story.OPENING.size() if opening else dialogue_lines.size()
 	var choice_event: bool = dialogue_kind == "event" and run.story_queue[0] == "phone"
-	var choosing := choice_event and page == total
+	var final_choice := ending and run.final_home.is_empty()
+	var choosing := (choice_event or final_choice) and page == total
 	var speaker: String
 	var line: String
 	var chapter := dialogue_chapter
@@ -325,8 +326,8 @@ func render_dialogue(page: int) -> void:
 		bg = Story.OPENING[page][4]
 	elif dialogue_kind == "event":
 		bg = dialogue_lines[mini(page, total - 1)][2]
-	elif run.result == "A" or run.result == "S":
-		bg = "scene_pool"
+	elif ending:
+		bg = "scene_city_home" if run.final_home == "city" else "scene_station_station"
 	var art := TextureRect.new()
 	var letter := bg.begins_with("guide_leter_")
 	art.texture = preload("res://portraits/ink_ui/river.webp") if letter else load("res://portraits/story/%s.webp" % bg)
@@ -367,8 +368,8 @@ func render_dialogue(page: int) -> void:
 		sheet.navigate.connect(turn_dialogue)
 		if page > 0:
 			button(prologue,Rect2(55,806,140,42),"上一页",turn_dialogue.bind(-1))
-	if opening or ending:
-		var skip := button(prologue, Rect2(0, 0, 137, 42), "跳过序章" if opening else "跳到结算", start_training if opening else finish_ending)
+	if opening or (ending and not choosing):
+		var skip := button(prologue, Rect2(0, 0, 137, 42), "跳过序章" if opening else ("前往选择" if final_choice else "跳到结算"), start_training if opening else (skip_final_call if final_choice else finish_ending))
 		skip.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 		skip.offset_left = -165
 		skip.offset_right = -28
@@ -379,7 +380,7 @@ func render_dialogue(page: int) -> void:
 		return
 
 	var height := 252 if choosing else 223
-	var reader := panel(prologue, Rect2(0, 0, 1060, height), "#f6f5eff9", "#5d5943", 7)
+	var reader := panel(prologue, Rect2(0, 0, 1060, height), "#f6f5ef", "#5d5943", 7)
 	reader.mouse_filter = Control.MOUSE_FILTER_STOP
 	reader.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	reader.offset_left = -530
@@ -393,6 +394,10 @@ func render_dialogue(page: int) -> void:
 		label(reader, Rect2(879, 20, 145, 26), "%d / %d" % [page + 1, total], 14, PARCHMENT, HORIZONTAL_ALIGNMENT_RIGHT)
 	brush_label(reader, Rect2(34, 54, 971, 43), speaker, 34, RED)
 	paragraph(reader, Rect2(36, 103, 985, 70), line, 21, INK)
+	if choosing and final_choice:
+		button(reader, Rect2(34,155,487,43),"拒绝进城 · 留在河湾村",choose_final_home.bind("stay"),true).grab_focus()
+		button(reader, Rect2(536,155,487,43),"接受进城 · 陪伴家人",choose_final_home.bind("city"))
+		return
 	if choosing:
 		button(reader, Rect2(34, 155, 487, 43), "婉拒小满的资助", resolve_story_choice.bind(0), true).grab_focus()
 		button(reader, Rect2(536, 155, 487, 43), "接受小满的帮助", resolve_story_choice.bind(1))
@@ -406,7 +411,7 @@ func render_dialogue(page: int) -> void:
 		if opening:
 			next_text = "开始新手教程  →"
 		elif ending:
-			next_text = "查看结算  →"
+			next_text = "作出选择  →" if final_choice else "查看结算  →"
 		else:
 			next_text = "作出选择  →" if choice_event else "继续经营  →"
 	button(reader, Rect2(837, 165, 187, 43), next_text, turn_dialogue.bind(1), true).grab_focus()
@@ -418,20 +423,24 @@ func show_portrait(speaker: String) -> void:
 	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	prologue.add_child(portrait)
 	portrait.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	portrait.offset_left = -530 if left else 220
-	portrait.offset_right = portrait.offset_left + 310
-	portrait.offset_top = -740
-	portrait.offset_bottom = -287
+	portrait.offset_left = -510 if left else 110
+	portrait.offset_right = portrait.offset_left + 400
+	portrait.offset_top = -690
+	portrait.offset_bottom = -166
 	var picture := TextureRect.new()
 	var expressions: Array = PORTRAITS[speaker]
-	picture.texture = load("res://portraits/story/%s.png" % expressions[prologue_page % expressions.size()])
+	var pose: String = expressions[prologue_page % expressions.size()]
+	if dialogue_kind == "ending":
+		pose = "grandpa2" if speaker == "周伯" else expressions[0]
+	picture.texture = load("res://portraits/story/%s.png" % pose)
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var ink := ShaderMaterial.new()
+	ink.shader = preload("res://portraits/portrait_ink.gdshader")
+	picture.material = ink
 	picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	place(picture, portrait, Rect2(8, 8, 294, 437))
-	portrait.position.y += 7
-	portrait.create_tween().tween_property(portrait, "position:y", portrait.position.y - 7, 0.23)
+	place(picture, portrait, Rect2(Vector2.ZERO, portrait.size))
 
 
 func show_bus() -> void:
@@ -481,8 +490,9 @@ func turn_dialogue(step: int) -> void:
 				start_training()
 				return
 			"ending":
-				finish_ending()
-				return
+				if not run.final_home.is_empty():
+					finish_ending()
+					return
 			"event":
 				if run.story_queue[0] != "phone":
 					finish_scene()
@@ -659,23 +669,25 @@ func show_ending() -> void:
 		show_ending_summary()
 		return
 	run_view.visible = false
-	var chapter: Array = Story.ENDINGS[run.result]
+	var band := "high" if run.result in ["S","A"] else "low"
+	var part := "call" if run.final_home.is_empty() else run.final_home
 	dialogue_kind = "ending"
-	dialogue_chapter = "%s结局 · %s" % [run.result, chapter[0]]
-	dialogue_location = chapter[1]
-	dialogue_lines = [["旁白","两年过去了，河湾村在年集上摊开了九宫田的账本。"]]
-	for line in chapter[2]:
-		var content: String = line[1]
+	dialogue_chapter = {"call":"岁末 · 小满来电","stay":"留村 · 回家的路","city":"进城 · 灯下的一家人"}[part]
+	dialogue_lines = Story.FINALE[band][part]
+	render_dialogue(clampi(run.story_page,0,dialogue_lines.size() - int(part != "call")))
 
-		dialogue_lines.append([line[0], content])
-	var line_text: String = {
-		"infra":"路通了，回家的人不用再走那条泥泞的山路。",
-		"industry":"地种活了，村里的人重新吃上了自己种的菜。",
-		"market":"货卖远了，远处的人也开始记得河湾村的名字。",
-		"welfare":"人回来了，广场上又能听见年轻人的笑声。",
-	}[run.dominant_line()]
-	dialogue_lines.append(["旁白",line_text])
-	render_dialogue(clampi(run.story_page, 0, dialogue_lines.size() - 1))
+
+func skip_final_call() -> void:
+	run.story_page = dialogue_lines.size()
+	write_save()
+	render_dialogue(run.story_page)
+
+
+func choose_final_home(home: String) -> void:
+	run.final_home = home
+	run.story_page = 0
+	write_save()
+	show_ending()
 
 
 func finish_ending() -> void:
@@ -690,7 +702,7 @@ func show_ending_summary() -> void:
 	if board == null:
 		replace_board()
 	run_view.visible = true
-	var frame := modal("%s · %s" % [run.result, Story.ENDINGS[run.result][0]], "两年故事结算  /  九宫田", 356)
+	var frame := modal("%s · %s" % [run.result, Story.GRADES[run.result]], "两年故事结算  /  九宫田", 356)
 	brush_label(frame, Rect2(32, 124, 566, 50), "%d 金币" % run.coins, 38, GOLD)
 	var strongest: String = Run.Data.LINES[run.dominant_line()]
 	label(frame, Rect2(32, 184, 596, 35), "主发展线：%s  ·  累计发展 %d 项" % [strongest, run.developments.size()], 17)
