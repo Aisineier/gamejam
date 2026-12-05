@@ -50,15 +50,15 @@ const LINE_REWARDS := {
 	"infra":"2 张售价 +5% · 3 张 +10%、少用饲料",
 	"industry":"2 张作物 +10% · 3 张 +20%",
 	"market":"2 张加工产物 +15% · 3 张 +30%",
-	"welfare":"2 张出栏 +10% 并领道具 · 3 张 +20%、手牌 +3",
+	"welfare":"2 张出栏 +10% 并领道具 · 3 张 +20%、每月免费选牌 +2",
 }
 ## name, line, rare, effect
 const DEVELOPMENTS := {
 	"bus_station":["修葺车站","infra",true,"所有售价 +10%"],
 	"road":["水泥路","infra",false,"所有售价 +6%"],
 	"bus":["通村班车","infra",false,"每天 +2 金币"],
-	"lights":["路灯","infra",false,"每天 +1 金币"],
-	"rail":["铁路支线","infra",true,"所有售价 +20%，手牌上限 −1"],
+	"lights":["路灯","infra",false,"每天 +3 金币"],
+	"rail":["铁路支线","infra",true,"所有售价 +20%，每月免费选牌 −1"],
 	"seed_station":["良种站","industry",false,"作物收益基准 +1"],
 	"machine_station":["农机站","industry",false,"大于 1 格的作物收益 +15%"],
 	"greenhouse":["大棚","industry",true,"1×1 作物收益 +20%"],
@@ -84,13 +84,13 @@ const EVENTS := {
 	"tourists":["游客潮","market","每天 +2 金币，动物产品售价 +15%"],
 	"shortage":["饲料短缺","market","自动补购饲料的单价为 2 金币"],
 	"subsidy":["政策补贴","welfare","月末 +200 金币"],
-	"seeds":["良种推广","welfare","本月市场增加一轮"],
+	"seeds":["良种推广","welfare","本月市场增加一轮免费选牌"],
 	"festival":["丰收节","welfare","本月作物收益 +15%"],
 }
 const WEATHER := ["晴","阴","雨","暴雨","干旱"]
 const WEATHER_ODDS := [40,30,20,5,5]
 const WEATHER_PAYOUT := [1,0,1,-2,-2]
-const TARGETS := [600,800,1000,1200]
+const TARGETS := [3000,3500,4000,4500]
 const PRODUCT_NAMES := {"cotton":"棉花","wool":"羊毛","cloth":"棉布","processed":"加工品"}
 const PRODUCT_VALUE := {"cotton":30,"wool":25,"cloth":150,"processed":20}
 

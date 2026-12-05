@@ -21,6 +21,7 @@ const PINE := "#333531"
 const JADE_WASH := "#e7e7e0"
 const FINE_GOLD := "#af8758"
 const PORTRAITS := {
+ "送信人":["postman"], "水果店老板":["boss"], "游客":["visitor"], "外孙女":["granddaughter"],
  "周伯": [
   "grandpa1",
   "grandpa2",
@@ -317,6 +318,8 @@ func render_dialogue(page: int) -> void:
 	else:
 		speaker = dialogue_lines[page][0]
 		line = dialogue_lines[page][1]
+		if dialogue_kind == "event" and dialogue_lines[page].size() == 4 and run.coins >= 1800:
+			line = dialogue_lines[page][3]
 
 	prologue = Control.new()
 	add_child(prologue)
@@ -327,12 +330,17 @@ func render_dialogue(page: int) -> void:
 	elif dialogue_kind == "event":
 		bg = dialogue_lines[mini(page, total - 1)][2]
 	elif ending:
-		bg = "scene_city_home" if run.final_home == "city" else "scene_station_station"
+		bg = "scene_phonecall"
+		for index in range(mini(page,total-1),-1,-1):
+			if dialogue_lines[index].size() > 2:
+				bg = dialogue_lines[index][2]
+				break
 	var art := TextureRect.new()
 	var letter := bg.begins_with("guide_leter_")
+	var title_card := bg.begins_with("guide_") and not letter
 	art.texture = preload("res://portraits/ink_ui/river.webp") if letter else load("res://portraits/story/%s.webp" % bg)
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED if title_card else TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	prologue.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -348,7 +356,7 @@ func render_dialogue(page: int) -> void:
 
 	var speaker_in_art := bg == "scene_moon_letter" and speaker == "周伯"
 	if PORTRAITS.has(speaker) and not letter and not speaker_in_art:
-		show_portrait(speaker)
+		show_portrait(speaker,chapter)
 	if dialogue_kind == "event" and run.story_queue[0] == "station_open" and page == 0:
 		show_bus()
 	if letter:
@@ -376,6 +384,14 @@ func render_dialogue(page: int) -> void:
 		skip.offset_top = 26
 		skip.offset_bottom = 68
 
+	if title_card:
+		var forward := button(prologue,Rect2(0,0,145,42),"继续  →",turn_dialogue.bind(1),true)
+		forward.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT,Control.PRESET_MODE_KEEP_SIZE,35)
+		forward.grab_focus()
+		if page > 0:
+			var back := button(prologue,Rect2(0,0,145,42),"上一页",turn_dialogue.bind(-1))
+			back.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT,Control.PRESET_MODE_KEEP_SIZE,35)
+		return
 	if letter:
 		return
 
@@ -417,7 +433,7 @@ func render_dialogue(page: int) -> void:
 	button(reader, Rect2(837, 165, 187, 43), next_text, turn_dialogue.bind(1), true).grab_focus()
 
 
-func show_portrait(speaker: String) -> void:
+func show_portrait(speaker: String, chapter: String) -> void:
 	var left := speaker == "周伯"
 	var portrait := Control.new()
 	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -432,6 +448,14 @@ func show_portrait(speaker: String) -> void:
 	var pose: String = expressions[prologue_page % expressions.size()]
 	if dialogue_kind == "ending":
 		pose = "grandpa2" if speaker == "周伯" else expressions[0]
+	if speaker == "周伯":
+		match chapter:
+			"村口 · 捎封回信": pose = "grandpa2"
+			"留下来的人": pose = "grandpa1"
+			"第一年 · 挑菜进镇": pose = "grandpa3"
+			"第一年 · 第一班车","七月 · 小林回村": pose = "grandpa4"
+	elif speaker == "小林" and chapter == "七月 · 小林回村":
+		pose = "lin3"
 	picture.texture = load("res://portraits/story/%s.png" % pose)
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -607,6 +631,11 @@ func update_fullscreen_label() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.keycode == KEY_SPACE and event.pressed and not event.echo:
+		if is_instance_valid(run_view) and run_view.visible and not is_instance_valid(overlay) and run_view.state.phase in ["running","paused"]:
+			get_viewport().set_input_as_handled()
+			run_view.toggle_clock()
+			return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_F11]:
 		get_viewport().set_input_as_handled()
 		toggle_fullscreen()
@@ -702,9 +731,10 @@ func show_ending_summary() -> void:
 	if board == null:
 		replace_board()
 	run_view.visible = true
-	var frame := modal("%s · %s" % [run.result, Story.GRADES[run.result]], "两年故事结算  /  九宫田", 356)
+	var frame := modal("%s · %s" % [run.result, Story.GRADES[run.result]], "年度经营结算  /  九宫田", 356)
 	brush_label(frame, Rect2(32, 124, 566, 50), "%d 金币" % run.coins, 38, GOLD)
 	var strongest: String = Run.Data.LINES[run.dominant_line()]
 	label(frame, Rect2(32, 184, 596, 35), "主发展线：%s  ·  累计发展 %d 项" % [strongest, run.developments.size()], 17)
+	paragraph(frame,Rect2(32,222,596,44),{"infra":"路通了，挑菜的人终于能坐上清早的班车。","industry":"地种活了，田埂边又响起了商量收成的声音。","market":"货卖远了，印着河湾村的包裹出了山。","welfare":"人回来了，广场上又多了几盏等家人的灯。"}[run.dominant_line()],16)
 	button(frame, Rect2(274, 273, 161, 45), "返回主菜单", save_and_return)
 	button(frame, Rect2(450, 273, 178, 45), "重新经营  →", start_prologue, true).grab_focus()

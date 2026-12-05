@@ -3,7 +3,12 @@ extends RefCounted
 const Data := preload("res://data/cards.gd")
 const Board := preload("res://scripts/board.gd")
 const MONTH_DAYS := 30
-const MONTHS := 4
+const MONTHS := 12
+const ENDLESS := false
+const SECONDS_PER_DAY := 2.0
+var endless_year := 1
+var day_fraction := 0.0
+var day_notice := ""
 const SAVE_FIELDS := [
 	"month", "day", "coins", "feed", "phase", "archetype", "levels", "mastery_record",
 	"event_order", "weather", "weather_counts", "high_demand", "low_demand", "hand",
@@ -61,14 +66,36 @@ func _init(seed_value: int = -1, history: Dictionary = {}) -> void:
 		rng.randomize()
 	for style in levels:
 		mastery_record[style] = clampi(int(history.get(style, 0)), 0, 3)
+	generate_events()
+	begin_month()
+
+
+func generate_events() -> void:
+	event_order.clear()
 	var categories := {"weather":[], "market":[], "welfare":[]}
 	for id in Data.EVENTS:
 		categories[Data.EVENTS[id][1]].append(id)
-	for category in categories:
-		shuffle(categories[category])
-	event_order = [categories["weather"][0], categories["weather"][1], categories["market"][0], categories["welfare"][0]]
-	shuffle(event_order)
-	begin_month()
+	for quarter in 4:
+		var events := []
+		for pool: Array in categories.values():
+			events.append(pool[rng.randi_range(0, pool.size()-1)])
+		shuffle(events)
+		event_order.append_array(events)
+
+
+func quarter_index() -> int:
+	return floori((month-1) / 3.0)
+
+
+func target_multiplier() -> float:
+	return pow(1.15, endless_year - 1)
+
+
+func quarter_income() -> int:
+	var total := coins - month_opening_gold
+	for i in range((endless_year-1)*MONTHS + quarter_index()*3, results.size()):
+		total += results[i]["net"]
+	return total
 
 
 func shuffle(items: Array) -> void:
@@ -80,11 +107,11 @@ func shuffle(items: Array) -> void:
 
 
 func date_label() -> String:
-	return "第 %d / 4 月 · 第 %d 天" % [month, day] if day > 0 else "第 %d / 4 月 · 月初" % month
+	return "第 %d / 12 月 · 第 %d 天" % [month, day] if day > 0 else "第 %d / 12 月 · 月初" % month
 
 
 func clock() -> int:
-	return (month - 1) * MONTH_DAYS + day
+	return ((endless_year-1)*MONTHS + month - 1) * MONTH_DAYS + day
 
 
 func event_id() -> String:
@@ -96,6 +123,8 @@ func preview_next_event() -> String:
 
 
 func begin_month() -> void:
+	day_fraction = 0.0
+	day_notice = ""
 	day = 0
 	weather = -1
 	weather_counts = [0,0,0,0,0]
@@ -110,7 +139,10 @@ func begin_month() -> void:
 		shuffle(unlocked)
 		high_demand = unlocked[0]
 		low_demand = unlocked[1]
-	phase = "style"
+	if (month - 1) % 3 == 0:
+		phase = "style"
+	else:
+		start_market()
 
 
 func choose_style(style: String) -> bool:
@@ -123,12 +155,10 @@ func choose_style(style: String) -> bool:
 	archetype = style
 	align_hand()
 	mastery_record[style] = maxi(mastery_record[style], levels[style])
-	if month == 1:
+	if month == 1 and endless_year == 1:
 		for id in Data.STYLES[style][2]:
 			give_card(id)
-		open_development()
-	else:
-		start_market()
+	start_market()
 	return true
 
 
@@ -153,12 +183,8 @@ func dominant_line() -> String:
 	return best
 
 
-func hand_limit() -> int:
-	return 12 + 3 * int(line_count("welfare") >= 3) - int(developments.has("rail"))
-
-
 func give_card(id: String) -> bool:
-	if hand.size() >= hand_limit() or not allows_card(id):
+	if not allows_card(id):
 		return false
 	hand.append({"id": id, "uid": next_uid, "ready": clock()})
 	next_uid += 1
@@ -178,18 +204,19 @@ func open_development() -> void:
 	for id in Data.DEVELOPMENTS:
 		if developments.has(id):
 			continue
-		if id == "rail" and hand.size() >= hand_limit():
-			continue
 		options.append(id)
 		if Data.DEVELOPMENTS[id][1] == dominant_line():
 			preferred.append(id)
+	if options.is_empty():
+		finish_quarter()
+		return
 	var selected := weighted_dev(preferred if not preferred.is_empty() else options)
 	development_offer = [selected]
 	options.erase(selected)
-	if month == 1 and day == MONTH_DAYS and options.has("bus_station"):
+	if month == 3 and day == MONTH_DAYS and options.has("bus_station"):
 		development_offer.append("bus_station")
 		options.erase("bus_station")
-	while development_offer.size() < 3:
+	while development_offer.size() < 3 and not options.is_empty():
 		selected = weighted_dev(options)
 		development_offer.append(selected)
 		options.erase(selected)
@@ -215,9 +242,23 @@ func pick_development(id: String) -> bool:
 	if day == 0:
 		start_market()
 	else:
-		month += 1
-		begin_month()
+		finish_quarter()
 	return true
+
+
+func finish_quarter() -> void:
+	hand.clear()
+	held_cards.clear()
+	if month == MONTHS:
+		if not ENDLESS:
+			result = ending()
+			phase = "ending"
+			return
+		endless_year += 1
+		month = 0
+		generate_events()
+	month += 1
+	begin_month()
 
 
 func eligible(table: Dictionary, unlock_index: int) -> Array:
@@ -250,13 +291,27 @@ func align_hand() -> void:
 			held_cards.append(card)
 			hand.erase(card)
 	for card in held_cards.duplicate():
-		if allows_card(card.id) and hand.size() < hand_limit():
+		if allows_card(card.id):
 			hand.append(card)
 			held_cards.erase(card)
 
 
 func market_total() -> int:
-	return 5 + int(event_id() == "seeds")
+	return 6 + int(event_id() == "seeds") + 2 * int(line_count("welfare") >= 3) - int(developments.has("rail"))
+
+
+func market_price() -> int:
+	if market_round <= market_total():
+		return 0
+	return 10 << mini(58,market_round-market_total()-1)
+
+
+func leave_market() -> bool:
+	if phase != "market":
+		return false
+	offer.clear()
+	phase = "layout"
+	return true
 
 
 func start_market() -> void:
@@ -285,9 +340,6 @@ func draw_market() -> void:
 		weights[2] += 10
 	if month == 1:
 		weights[3] = 6
-	if market_round % 5 == 0 and not tool_seen:
-		var guaranteed: String = pools[1].pop_at(rng.randi_range(0, pools[1].size() - 1))
-		offer.append(guaranteed)
 	var count := 4 if barn_next or developments.has("market_hall") else 3
 	while offer.size() < count:
 		var possible: Array[int] = []
@@ -314,7 +366,7 @@ func draw_market() -> void:
 
 
 func refresh_market() -> bool:
-	if phase != "market" or refreshed or coins < 50:
+	if phase != "market" or refreshed or coins < 50 + market_price():
 		return false
 	refreshed = true
 	coins -= 50
@@ -324,14 +376,14 @@ func refresh_market() -> bool:
 
 
 func pick_card(index: int) -> bool:
-	if phase != "market" or index < 0 or index >= offer.size() or not give_card(offer[index]):
+	if phase != "market" or index < 0 or index >= offer.size() or coins < market_price() or not give_card(offer[index]):
 		return false
 	next_market_round()
 	return true
 
 
 func sell_card(index: int) -> bool:
-	if phase != "market" or index < 0 or index >= offer.size():
+	if phase != "market" or coins < market_price() or index < 0 or index >= offer.size():
 		return false
 	earn(10, "market")
 	next_market_round()
@@ -339,7 +391,7 @@ func sell_card(index: int) -> bool:
 
 
 func skip() -> bool:
-	if phase != "market":
+	if phase != "market" or coins < market_price():
 		return false
 	earn(5, "market")
 	next_market_round()
@@ -347,13 +399,13 @@ func skip() -> bool:
 
 
 func next_market_round() -> void:
-	if market_round == 5:
-		tool_seen = false
+	var cost := market_price()
+	coins -= cost
+	ledger["spent"] += cost
 	market_round += 1
 	refreshed = false
-	if market_round > market_total():
-		offer.clear()
-		phase = "layout"
+	if coins < market_price():
+		leave_market()
 		return
 	draw_market()
 
@@ -402,6 +454,14 @@ func move_entry(origin: Vector2i, destination: Vector2i, rotated: bool) -> bool:
 		return false
 	entry["origin"] = destination
 	entry["shape"] = shape
+	return true
+
+
+func pause_run() -> bool:
+	if phase != "running":
+		return false
+	pause_reasons.clear()
+	phase = "paused"
 	return true
 
 
@@ -457,22 +517,17 @@ func step_day() -> void:
 	tick_facilities()
 	tick_pests()
 	tick_daily_bonus()
-	for card in hand:
-		if Data.TOOLS.has(card["id"]) and card["ready"] == clock():
-			pause_reasons.append("%s冷却完毕" % Data.card_name(card["id"]))
+	for card in hand.duplicate():
+		if Data.TOOLS.has(card.id) and card.ready == clock():
+			pause_reasons.append(Data.card_name(card.id) + "已就绪")
+		if card.has("bound") and card.id != "hoe" and card.ready <= clock():
+			use_item(card.uid,card.bound,true)
+	day_notice = " · ".join(pause_reasons.slice(0,2))
+	pause_reasons.clear()
 	if day == MONTH_DAYS:
 		settle_month()
-	elif month == 2 and day == 1:
-		story_queue.append("station_open")
-		phase = "paused"
-	elif month == 2 and day == 15:
-		story_queue.append_array(["road","phone"])
-		phase = "paused"
-	elif month == 3 and day == 15:
-		story_queue.append("online")
-		phase = "paused"
-	elif not pause_reasons.is_empty():
-		phase = "paused"
+	elif endless_year == 1 and day == 1 and month in [4,7,10]:
+		story_queue.append({4:"station_open",7:"square",10:"youth"}[month])
 
 
 func cycle(entry: Dictionary) -> int:
@@ -649,7 +704,7 @@ func egg_price() -> int:
 
 
 func use_egg(hatch: bool) -> bool:
-	if phase != "paused" or eggs <= 0 or (hatch and (hand.size() >= hand_limit() or not allows_card("chicken"))):
+	if phase != "paused" or eggs <= 0 or (hatch and not allows_card("chicken")):
 		return false
 	eggs -= 1
 	if not hatch:
@@ -696,7 +751,7 @@ func tick_pests() -> void:
 
 
 func tick_daily_bonus() -> void:
-	var bonus := 2 * int(event_id() == "tourists") + 2 * int(developments.has("bus")) + int(developments.has("lights"))
+	var bonus := 2 * int(event_id() == "tourists") + 2 * int(developments.has("bus")) + 3 * int(developments.has("lights"))
 	earn(bonus, "bonus")
 	if developments.has("ecommerce"):
 		for product in produced_today:
@@ -730,9 +785,31 @@ func tool_target_valid(id: String, entry: Dictionary) -> bool:
 	return false
 
 
-func use_item(uid: int, target: Vector2i = Vector2i(-1, -1)) -> bool:
+func can_bind(uid: int, cell: Vector2i) -> bool:
 	var card := hand_card(uid)
-	if phase not in ["paused","layout"] or card.is_empty() or not Data.TOOLS.has(card["id"]) or card["ready"] > clock():
+	if card.is_empty() or not Data.TOOLS.has(card.id) or phase not in ["layout","paused"]:
+		return false
+	if card.id in ["fodder","abacus"]:
+		return cell == Vector2i(-1,-1)
+	if not Rect2i(0,0,3,3).has_point(cell):
+		return false
+	var entry := board.at(cell)
+	return entry.is_empty() or tool_target_valid(card.id,entry) or (card.id == "sickle" and Data.CROPS.has(entry.id))
+
+
+func bind_tool(uid: int, cell: Vector2i) -> bool:
+	if not can_bind(uid,cell):
+		return false
+	var card := hand_card(uid)
+	card["bound"] = cell
+	if card.ready <= clock() and card.id != "hoe":
+		use_item(uid,cell)
+	return true
+
+
+func use_item(uid: int, target: Vector2i = Vector2i(-1, -1), automatic: bool = false) -> bool:
+	var card := hand_card(uid)
+	if (phase not in ["paused","layout"] and not (automatic and phase == "running")) or card.is_empty() or not Data.TOOLS.has(card["id"]) or card["ready"] > clock():
 		return false
 	var id: String = card["id"]
 	if id in ["fodder","abacus"] and target != Vector2i(-1,-1):
@@ -829,15 +906,14 @@ func settle_month() -> Dictionary:
 func close_ledger() -> bool:
 	if phase != "settle":
 		return false
+	if endless_year == 1:
+		match month:
+			3: story_queue.append("station_goal")
+			6: story_queue.append_array(["road","phone"])
+			9: story_queue.append("online")
+			12: story_queue.append("annual")
 	if month == MONTHS:
-		result = ending()
-		phase = "ending"
-	elif month == 1:
-		story_queue.append("station_goal")
-		phase = "preview"
-	elif month == 2:
-		story_queue.append("square")
-		phase = "preview"
+		open_development()
 	else:
 		phase = "preview"
 	return true
@@ -846,19 +922,23 @@ func close_ledger() -> bool:
 func show_development() -> bool:
 	if phase != "preview":
 		return false
-	open_development()
+	if month % 3 == 0:
+		open_development()
+	else:
+		month += 1
+		begin_month()
 	return true
 
 
 func ending() -> String:
-	if coins >= 4800: return "S"
-	if coins >= 3600: return "A"
-	if coins >= 2400: return "B"
+	if coins >= 14000 * target_multiplier(): return "S"
+	if coins >= 11000 * target_multiplier(): return "A"
+	if coins >= 8000 * target_multiplier(): return "B"
 	return "C"
 
 
 func save_state() -> Dictionary:
-	var state := {"rng_state": rng.state, "grid": board.entries, "refill": board.refill, "crop_refill": board.crop_refill, "held_cards":held_cards, "final_home": final_home}
+	var state := {"story_art_revision":1, "day_fraction":day_fraction, "endless_year":endless_year, "rng_state": rng.state, "grid": board.entries, "refill": board.refill, "crop_refill": board.crop_refill, "held_cards":held_cards, "final_home": final_home}
 	for field in SAVE_FIELDS:
 		state[field] = get(field)
 	return state.duplicate(true)
@@ -870,10 +950,22 @@ func restore_state(state: Dictionary) -> bool:
 	for field in SAVE_FIELDS:
 		if not state.has(field) or typeof(get(field)) != typeof(state[field]):
 			return false
-	if state["month"] not in [1,2,3,4] or state["day"] < 0 or state["day"] > MONTH_DAYS or state["event_order"].size() != MONTHS:
+	if state["month"] < 1 or state["month"] > mini(MONTHS,state["event_order"].size()) or state["day"] < 0 or state["day"] > MONTH_DAYS or state["event_order"].size() not in [4,MONTHS]:
 		return false
+	var schedule := event_order.duplicate()
 	for field in SAVE_FIELDS:
 		set(field, state[field])
+	event_order = event_order + schedule.slice(event_order.size())
+	endless_year = maxi(1,state.get("endless_year",1))
+	day_fraction = clampf(state.get("day_fraction",0.0),0,0.999999)
+	if state.get("story_art_revision",0) == 0 and not story_queue.is_empty():
+		match story_queue[0]:
+			"road":
+				if story_page >= 2: story_page += 2
+			"square": story_page += 1
+			"online":
+				if story_page >= 10: story_page -= 3
+				elif story_page >= 3: story_page += 10
 	final_home = state.get("final_home","") if state.get("final_home","") in ["stay","city"] else ""
 	board.entries.assign(state["grid"])
 	board.refill.assign(state["refill"])

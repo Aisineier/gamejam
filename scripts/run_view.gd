@@ -17,8 +17,8 @@ var moving := Vector2i(-1,-1)
 var rotated := false
 var message := ""
 var glows := {}
-var timer := 0.0
-var speed := 2
+var hand_page := 0
+var meters := []
 var hand_faces := {}
 var hand_poses := {}
 var hand_hover := -1
@@ -36,12 +36,27 @@ func configure(game: Control, run: Run, exercise: bool) -> void:
 func _process(delta: float) -> void:
 	if state == null or not visible or state.phase != "running" or is_instance_valid(main.overlay):
 		return
-	timer += delta
-	if timer < 0.64 / speed:
-		return
-	timer = 0.0
-	state.step_day()
-	changed()
+	state.day_fraction += delta / (0.6 if practice else Run.SECONDS_PER_DAY)
+	while state.day_fraction >= 1.0 and state.phase == "running":
+		state.day_fraction -= 1.0
+		state.step_day()
+		if practice and state.day >= 2:
+			state.pause_run()
+		changed()
+		if not visible:
+			break
+	for meter: Dictionary in meters:
+		meter.fill.size.x = meter.width * clampf((meter.age + state.day_fraction * meter.rate) / meter.duration,0,1)
+
+
+func timeline(parent: Control, bounds: Rect2, age: int, duration: int, advancing := true) -> void:
+	main.panel(parent,bounds,"#d9c9a6","#c8b896",3)
+	var fill := ColorRect.new()
+	fill.color = Color(main.GREEN)
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var rate := int(advancing)
+	main.place(fill,parent,Rect2(bounds.position,Vector2(bounds.size.x * minf(1,(age + state.day_fraction * rate)/duration),bounds.size.y)))
+	meters.append({"fill":fill,"width":bounds.size.x,"age":age,"duration":duration,"rate":rate})
 
 
 func changed() -> void:
@@ -51,6 +66,7 @@ func changed() -> void:
 
 
 func render() -> void:
+	meters.clear()
 	hand_poses.clear()
 	for uid in hand_faces:
 		var face: Panel = hand_faces[uid].face
@@ -92,9 +108,11 @@ func header(root: Control) -> void:
 		main.button(root, Rect2(1041,24,100,44), "存档", save_now)
 		main.button(root, Rect2(1153,24,105,44), "规则", show_rules)
 		main.button(root, Rect2(1270,24,121,44), "主菜单", main.save_and_return)
+	if state.phase in ["running","paused"]:
+		main.button(root,Rect2(682,24,182,44),"暂停 · 空格" if state.phase=="running" else "继续 · 空格",toggle_clock)
 	stat(root, 48, "金币", str(state.coins), "coin")
 	stat(root, 389, "饲料 / 牛粪", "%d / %d" % [state.feed,state.manure], "crate")
-	stat(root, 730, "月度进度", "%d / 4 月 · %d / 30 天" % [state.month,state.day], "calendar")
+	stat(root, 730, "月度进度", "%d / 12 月 · %d / 30 天" % [state.month,state.day], "calendar")
 	stat(root, 1071, "当日天气", "%s  %s" % [WEATHER_MARKS[state.weather], Data.WEATHER[state.weather]] if state.weather >= 0 else "尚未开跑", "trust")
 	var event_id := state.event_id()
 	var event: Array = Data.EVENTS[event_id]
@@ -119,8 +137,8 @@ func stat(root: Control, x: int, title: String, value: String, icon_id: String) 
 
 
 func style_screen(root: Control) -> void:
-	main.brush_label(root, Rect2(48,226,760,58), "选择本月重点发展方向", 37)
-	main.label(root, Rect2(48,286,1300,29), "延续上月的发展方向可提升专精等级，改选其他方向也会保留已有等级。", 16, main.MUTED)
+	main.brush_label(root, Rect2(48,226,760,58), "选择本季重点发展方向", 37)
+	main.label(root, Rect2(48,286,1300,29), "延续上季的发展方向可提升专精等级，改选其他方向也会保留已有等级。", 16, main.MUTED)
 	var column := 0
 	for id in Data.STYLES:
 		var spec: Array = Data.STYLES[id]
@@ -173,8 +191,9 @@ func development_screen(root: Control) -> void:
 
 
 func market_screen(root: Control) -> void:
-	main.brush_label(root, Rect2(48,229,743,52), "农贸市场 · 第 %d / %d 轮" % [state.market_round,state.market_total()], 37)
-	main.button(root, Rect2(947,234,222,42), "刷新候选 · 50 金币", apply.bind(state.refresh_market), false, state.refreshed or state.coins < 50)
+	main.brush_label(root, Rect2(48,229,743,52), "农贸市场 · 第 %d 轮 · %s" % [state.market_round,"免费" if state.market_price()==0 else "%d 金币" % state.market_price()], 37)
+	main.button(root,Rect2(770,234,166,42),"结束选牌",apply.bind(state.leave_market))
+	main.button(root, Rect2(947,234,222,42), "刷新候选 · 50 金币", apply.bind(state.refresh_market), false, state.refreshed or state.coins < 50 + state.market_price())
 	main.button(root, Rect2(1185,234,207,42), "跳过 · +5 金币", apply.bind(state.skip))
 	var count := state.offer.size()
 	var column := minf(375, 1336.0 / count) if count > 0 else 0.0
@@ -191,7 +210,7 @@ func market_screen(root: Control) -> void:
 		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		info.add_theme_constant_override("line_spacing",2)
 		var half := (column-18)*0.5
-		main.button(root, Rect2(x+5,611,half,42), "收入手牌", apply.bind(state.pick_card.bind(i)), true, state.hand.size() >= state.hand_limit())
+		main.button(root, Rect2(x+5,611,half,42), "收入手牌", apply.bind(state.pick_card.bind(i)), true)
 		main.button(root, Rect2(x+half+12,611,half,42), "卖掉 · +10 金币", apply.bind(state.sell_card.bind(i)))
 
 
@@ -305,39 +324,41 @@ func grid_screen(root: Control) -> void:
 			hit.mouse_entered.connect(preview.bind(cell))
 			hit.mouse_exited.connect(clear_preview)
 			if not entry.is_empty() and not entry["id"] in ["barn","workshop"]:
-				main.progress(tile, Rect2(12,102,200,6), float(entry["age"]) / state.cycle(entry))
+				timeline(tile, Rect2(12,102,200,6),entry.age,state.cycle(entry),not entry.get("in_nest",false) and (not Data.ANIMALS.has(entry.id) or state.weather < 3))
 			var glow: Panel = main.panel(tile, Rect2(4,4,215,110), "#ffffff00", "#e9d691", 5)
 			glow.hide()
 			glows[cell] = glow
 	sprout_at = Vector2i(-1,-1)
 	var side: Panel = main.panel(root, Rect2(768,236,624,405), main.PANEL, main.BORDER, 7)
 	main.section_heading(side, 624, "经营进度")
-	main.progress(side, Rect2(18,55,588,11), state.day / 30.0)
+	timeline(side,Rect2(18,55,588,11),state.day,30)
 	var status := "拖牌到空格布置；动物落在蛋窝，点击蛋窝孵化。"
 	if state.phase == "running":
-		status = "每天自动结算，到成熟、出栏或道具就绪时暂停。"
+		status = "每 %s 秒过一天。按空格暂停可补位或绑定道具。" % str(Run.SECONDS_PER_DAY).trim_suffix(".0")
 	elif state.phase == "paused":
 		status = "已暂停 · %s" % ("、".join(state.pause_reasons.slice(0,3)) if not state.pause_reasons.is_empty() else "可查看账本和布置补位")
 	if practice and state.day >= 2:
 		status = "练习完成：青菜已自动收获，金币已入账。"
-	main.paragraph(side, Rect2(18,77,586,57), status, 16)
-	main.label(side, Rect2(18,140,586,30), "本月净收入 %d / %d 金币 · %s Lv%d" % [state.coins - state.month_opening_gold,Data.TARGETS[state.month - 1],Data.STYLES[state.archetype][0],state.mastery(state.archetype)], 16)
+	var notice: Label = main.paragraph(side, Rect2(18,77,586,57), state.day_notice if state.phase=="running" and not state.day_notice.is_empty() else status, 16)
+	if state.phase=="running" and not state.day_notice.is_empty():
+		notice.modulate.a = 0.35
+		notice.create_tween().tween_property(notice,"modulate:a",1,0.25)
+	main.label(side, Rect2(18,140,586,30), "本季净收入 %d / %d 金币 · %s Lv%d" % [state.quarter_income(),roundi(Data.TARGETS[state.quarter_index()] * state.target_multiplier()),Data.STYLES[state.archetype][0],state.mastery(state.archetype)], 16)
 	var selection := message if not message.is_empty() else selection_hint()
 	main.paragraph(side, Rect2(18,183,586,63), selection, 16, main.GREEN)
 	main.button(side, Rect2(18,253,117,37), "旋转卡位", rotate_selection, false, state.phase == "running" or (selected < 0 and moving.x < 0))
 	main.button(side, Rect2(145,253,117,37), "取消选择", deselect, false, selected == -1 and moving.x < 0)
 	main.button(side, Rect2(274,253,130,37), "库存与日志", show_log)
-	main.button(side, Rect2(418,253,188,37), "速度 · %d×" % speed, cycle_speed)
 	if state.eggs > 0:
 		main.button(side, Rect2(18,303,164,35), "卖蛋 · +%d" % state.egg_price(), apply.bind(state.use_egg.bind(false)), false, state.phase != "paused")
-		main.button(side, Rect2(192,303,156,35), "孵化 · %d 枚" % state.eggs, apply.bind(state.use_egg.bind(true)), false, state.phase != "paused" or not state.allows_card("chicken") or state.hand.size() >= state.hand_limit())
+		main.button(side, Rect2(192,303,156,35), "孵化 · %d 枚" % state.eggs, apply.bind(state.use_egg.bind(true)), false, state.phase != "paused" or not state.allows_card("chicken"))
 	if state.manure > 0:
 		main.button(side, Rect2(365,303,241,35), "使用牛粪 · %d" % state.manure, select_hand.bind(-2), false, state.phase == "running")
-	var action := "开始经营" if state.phase == "layout" else ("继续经营" if state.phase == "paused" else "正在经营")
+	var action := "开始经营" if state.phase == "layout" else ("继续经营" if state.phase == "paused" else "暂停经营 · 空格")
 	if practice and state.day >= 2:
 		main.button(side, Rect2(18,348,588,42), "练习完成 · 去市场", main.enter_farm, true)
 	else:
-		main.button(side, Rect2(18,348,588,42), action, start_simulation, true, state.phase == "running" or (practice and state.board.entries.is_empty()))
+		main.button(side, Rect2(18,348,588,42), action, toggle_clock, true, (practice and state.board.entries.is_empty()))
 		if state.phase == "layout" and state.board.entries.is_empty():
 			main.label(side, Rect2(18,307,586,32), "建议先摆一张作物或动物卡，再开始经营。", 14, main.RED)
 
@@ -384,7 +405,7 @@ func preview(cell: Vector2i, drag_uid: int = -1) -> void:
 		legal = state.board.can_place(shape, cell, false, entry)
 	elif not card.is_empty():
 		if Data.TOOLS.has(card["id"]):
-			legal = state.tool_target_valid(card["id"], state.board.at(cell))
+			legal = state.can_bind(uid,cell)
 		else:
 			shape = Data.dims(card["id"], rotated if uid == selected else false)
 			legal = state.can_place_card(uid, cell, rotated if uid == selected else false)
@@ -425,7 +446,12 @@ func click_cell(cell: Vector2i) -> void:
 	elif selected >= 0:
 		var card := state.hand_card(selected)
 		if not card.is_empty():
-			var good := state.use_item(selected,cell) if Data.TOOLS.has(card["id"]) else state.place_card(selected,cell,rotated)
+			if card.id == "hoe" and card.ready <= state.clock() and state.tool_target_valid("hoe",state.board.at(cell)):
+				var frame: Panel = main.modal("铲除这格作物？","锄头 · "+coordinate(cell),265)
+				main.button(frame,Rect2(70,155,235,52),"保留作物",main.close_modal)
+				main.button(frame,Rect2(346,155,235,52),"确认铲除",confirm_hoe.bind(selected,cell),true)
+				return
+			var good := state.bind_tool(selected,cell) if Data.TOOLS.has(card["id"]) else state.place_card(selected,cell,rotated)
 			if good and not Data.TOOLS.has(card["id"]):
 				sprout_at = cell
 			if good:
@@ -446,6 +472,12 @@ func click_cell(cell: Vector2i) -> void:
 	changed()
 
 
+func confirm_hoe(uid: int, cell: Vector2i) -> void:
+	main.close_modal()
+	selected = -1
+	apply(state.use_item.bind(uid,cell))
+
+
 func select_hand(uid: int) -> void:
 	selected = uid if selected != uid else -1
 	rotated = false
@@ -453,9 +485,9 @@ func select_hand(uid: int) -> void:
 	message = ""
 	var card := state.hand_card(uid)
 	if card.get("id") in ["fodder","abacus"]:
-		if state.use_item(uid):
+		if state.bind_tool(uid,Vector2i(-1,-1)):
 			if card["id"] == "fodder":
-				message = "动物饲料已入库 +12，存栏动物按天取食。"
+				message = "草料已绑定，冷却就绪时自动补充 12 饲料。"
 			selected = -1
 		else:
 			message = "这张道具现在无法使用。"
@@ -483,8 +515,15 @@ func start_simulation() -> void:
 	apply(state.start_run)
 
 
-func cycle_speed() -> void:
-	speed = speed * 2 if speed < 4 else 1
+func toggle_clock() -> void:
+	if state.phase == "running":
+		apply(state.pause_run)
+	else:
+		start_simulation()
+
+
+func turn_hand(offset: int) -> void:
+	hand_page += offset
 	render()
 
 
@@ -492,15 +531,21 @@ func hand_bar(root: Control) -> void:
 	var tray := Control.new()
 	tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	main.place(tray,root,Rect2(48,667,1344,188))
-	main.brush_label(tray, Rect2(17,10,400,31), "手牌  %d / %d" % [state.hand.size(),state.hand_limit()], 22, main.INK)
+	main.brush_label(tray, Rect2(17,10,400,31), "手牌  %d 张" % state.hand.size(), 22, main.INK)
 	if state.hand.is_empty():
 		main.label(tray, Rect2(17,49,900,47), "暂无手牌", 15, main.MUTED)
-	var count := state.hand.size()
+	var pages := maxi(1,ceili(state.hand.size()/12.0))
+	hand_page = clampi(hand_page,0,pages-1)
+	if pages > 1:
+		main.button(tray,Rect2(1000,0,139,33),"上一页",turn_hand.bind(-1),false,hand_page==0)
+		main.button(tray,Rect2(1144,0,167,33),"%d/%d 下一页" % [hand_page+1,pages],turn_hand.bind(1),false,hand_page==pages-1)
+	var cards := state.hand.slice(hand_page*12,(hand_page+1)*12)
+	var count := cards.size()
 	var step := minf(100, 1140.0 / maxi(1, count - 1))
 	var left := (1344 - (count - 1) * step - 100) / 2.0
 	var interactive := state.phase in ["layout","paused"]
 	for i in count:
-		var card: Dictionary = state.hand[i]
+		var card: Dictionary = cards[i]
 		var id: String = card["id"]
 		var uid: int = card["uid"]
 		var group := Data.group(id)
@@ -510,9 +555,9 @@ func hand_bar(root: Control) -> void:
 		var active := uid == selected
 		var face := printed_face(tray, Rect2(base,Vector2(100,140)),id,active)
 		face.pivot_offset = Vector2(50,136)
-		if active or cooldown > 0:
+		if active or cooldown > 0 or card.has("bound"):
 			var ribbon: Panel = main.panel(face,Rect2(4,112,92,22),main.PINE,main.BORDER,1)
-			main.label(ribbon,Rect2(0,0,92,22),"已选中" if active else "冷却 %d 天" % cooldown,13,main.PARCHMENT,HORIZONTAL_ALIGNMENT_CENTER)
+			main.label(ribbon,Rect2(0,0,92,22),"已选中" if active else ("冷却 %d 天" % cooldown if cooldown else "已绑定"),13,main.PARCHMENT,HORIZONTAL_ALIGNMENT_CENTER)
 		if cooldown > 0:
 			face.modulate = Color("#c9c8bc")
 		var tilt := deg_to_rad(4.0 * arc)
@@ -528,7 +573,7 @@ func hand_bar(root: Control) -> void:
 		hit.flat = true
 		hit.self_modulate.a = 0
 		hit.tooltip_text = Data.card_name(id) + "\n" + card_details(id)
-		hit.disabled = not interactive or cooldown > 0
+		hit.disabled = not interactive
 		hit.focus_mode = Control.FOCUS_NONE if hit.disabled else Control.FOCUS_ALL
 		hit.mouse_default_cursor_shape = Control.CURSOR_ARROW if hit.disabled else Control.CURSOR_POINTING_HAND
 		hit.z_index = 50
@@ -539,14 +584,14 @@ func hand_bar(root: Control) -> void:
 		hit.focus_exited.connect(hand_attention.bind(uid,false,true))
 		hit.pressed.connect(main.game_audio.click)
 		hit.pressed.connect(select_hand.bind(uid))
-		if interactive and not Data.TOOLS.has(id):
+		if interactive and id not in ["fodder","abacus"]:
 			hit.set_drag_forwarding(begin_seed_drag.bind(hit,uid),Callable(),Callable())
 	animate_hand()
 
 
 func begin_seed_drag(_position: Vector2, hit: Control, uid: int) -> Variant:
 	var card := state.hand_card(uid)
-	if card.is_empty() or Data.TOOLS.has(card["id"]):
+	if card.is_empty() or card.id in ["fodder","abacus"]:
 		return null
 	var ghost := Control.new()
 	ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -556,9 +601,11 @@ func begin_seed_drag(_position: Vector2, hit: Control, uid: int) -> Variant:
 
 
 func can_drop_seed(_position: Vector2, data: Variant, cell: Vector2i) -> bool:
-	if not data is int or state.hand_card(data).is_empty() or Data.TOOLS.has(state.hand_card(data).id):
+	if not data is int or state.hand_card(data).is_empty():
 		return false
 	preview(cell,data)
+	if Data.TOOLS.has(state.hand_card(data).id):
+		return state.can_bind(data,cell)
 	return state.can_place_card(data,cell,rotated if selected == data else false)
 
 
@@ -619,16 +666,16 @@ func settlement_screen(root: Control) -> void:
 	for i in Data.WEATHER.size():
 		weather_lines.append("%s %d 天" % [Data.WEATHER[i],state.weather_counts[i]])
 	main.label(frame,Rect2(32,132,1256,32),"   /   ".join(weather_lines),16,main.MUTED)
-	main.paragraph(frame,Rect2(32,184,656,121),"作物 +%d  ·  动物出栏 +%d  ·  月末折算 +%d\n派生品 +%d  ·  补贴等 +%d  ·  市场卖牌 +%d\n补购饲料 −%d  ·  刷新候选 −%d" % [ledger["crop"],ledger["animal"],ledger["partial"],ledger["goods"],ledger["bonus"],ledger["market"],ledger["feed_cost"],ledger["spent"]],18)
+	main.paragraph(frame,Rect2(32,184,656,121),"作物 +%d  ·  动物出栏 +%d  ·  月末折算 +%d\n派生品 +%d  ·  补贴等 +%d  ·  市场卖牌 +%d\n补购饲料 −%d  ·  市场花费 −%d" % [ledger["crop"],ledger["animal"],ledger["partial"],ledger["goods"],ledger["bonus"],ledger["market"],ledger["feed_cost"],ledger["spent"]],18)
 	if state.phase == "preview":
 		var upcoming: Array = Data.EVENTS[state.preview_next_event()]
 		var preview_frame: Panel = main.panel(frame,Rect2(716,52,596,227), main.JADE_WASH, "#a4ac83", 6)
 		main.brush_label(preview_frame,Rect2(19,22,551,49),"下月预告 · %s" % upcoming[0],33)
 		main.paragraph(preview_frame,Rect2(22,91,552,91),upcoming[2],18)
-		main.button(frame,Rect2(955,323,356,54),"挑选村庄发展",apply.bind(state.show_development),true)
+		main.button(frame,Rect2(955,323,356,54),"挑选村庄发展" if state.month%3==0 else "进入下月市场",apply.bind(state.show_development),true)
 	elif state.phase == "settle":
-		main.label(frame,Rect2(718,77,587,43),"月末清场。道具留下，九格下月重新布局。",18,main.GREEN)
-		main.button(frame,Rect2(955,323,356,54),"查看年度结局" if state.month == 4 else "查看剧情与下月预告",apply.bind(state.close_ledger),true)
+		main.label(frame,Rect2(718,77,587,43),"季末清场，下季重新抓牌。" if state.month%3==0 else "月末清场。道具留下，九格下月重新布局。",18,main.GREEN)
+		main.button(frame,Rect2(955,323,356,54),"前往年度集市" if state.month == 12 else "查看剧情与下月预告",apply.bind(state.close_ledger),true)
 
 
 func save_now() -> void:
@@ -671,5 +718,5 @@ func sell_inventory() -> void:
 
 func show_rules() -> void:
 	var frame: Panel = main.modal("如何经营","九宫田",430)
-	main.paragraph(frame,Rect2(32,116,596,220),"每月先选定重点发展方向，再到市场选五轮牌，再把手牌摆进田块。点击手牌和格子查看放置轮廓。大件可以旋转。\n\n经营开始后，田块锁定。作物自动反复收获，动物出栏后可用另一张卡补位，锄头也能清作物格。肥料、育肥散成功使用后消耗一张，其他道具按天冷却。\n\n四个月结束后，只按累计金币评级。B 级 2400，A 级 3600，S 级 4800。",17)
+	main.paragraph(frame,Rect2(32,116,596,220),"每季选定重点发展方向。每月有六轮免费选牌，额外轮次花费从十金币起逐次翻倍，再把手牌摆进田块。点击手牌和格子查看放置轮廓。大件可以旋转。\n\n每 2 秒过一天，空格暂停或继续。冷却中的道具可拖到目标格，锄头需手动确认。作物自动反复收获，动物出栏后可用另一张卡补位，锄头也能清作物格。肥料、育肥散成功使用后消耗一张，其他道具按天冷却。\n\n每季末选一次村庄发展并清空手牌。十二个月后按金币评级：B 级 8000，A 级 11000，S 级 14000。",17)
 	main.button(frame,Rect2(459,357,169,44),"返回九宫田",main.close_modal).grab_focus()
