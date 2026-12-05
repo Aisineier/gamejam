@@ -299,9 +299,6 @@ func grid_screen(root: Control) -> void:
 					main.place(soil,tile,Rect2(Vector2.ZERO,tile.size))
 					if entry.get("ripe_day",-1) != state.clock():
 						symbol = "seeds" if entry.age == 0 else "shoots"
-				elif entry.get("in_nest",false):
-					symbol = "nest"
-					soil_status = "点击孵化 · " + Data.card_name(id)
 				var art := TextureRect.new()
 				art.texture = load("res://portraits/field/%s.webp" % symbol)
 				art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -317,7 +314,8 @@ func grid_screen(root: Control) -> void:
 			if not entry.is_empty() or state.phase != "layout":
 				main.panel(tile,Rect2(8,81,205,21),"#f3ead6e0","#b4a285",1)
 				main.label(tile,Rect2(9,80,203,23),soil_status,13,main.INK,HORIZONTAL_ALIGNMENT_CENTER)
-			var hit: Button = main.button(tile,Rect2(Vector2.ZERO,tile.size),"",click_cell.bind(cell),false,state.phase=="running")
+			var hit: Button = main.button(tile,Rect2(Vector2.ZERO,tile.size),"",click_cell.bind(cell),false,state.phase not in ["layout","paused","running"])
+			hit.gui_input.connect(cell_gui_input.bind(cell))
 			hit.self_modulate.a = 0
 			hit.tooltip_text = text + " · " + soil_status
 			hit.set_drag_forwarding(Callable(),can_drop_seed.bind(cell),drop_seed.bind(cell))
@@ -332,7 +330,7 @@ func grid_screen(root: Control) -> void:
 	var side: Panel = main.panel(root, Rect2(768,236,624,405), main.PANEL, main.BORDER, 7)
 	main.section_heading(side, 624, "经营进度")
 	timeline(side,Rect2(18,55,588,11),state.day,30)
-	var status := "拖牌到空格布置；动物落在蛋窝，点击蛋窝孵化。"
+	var status := "拖牌到空格布置；动物放下即入栏，鸡蛋可孵化成鸡卡。"
 	if state.phase == "running":
 		status = "每 %s 秒过一天。按空格暂停可补位或绑定道具。" % str(Run.SECONDS_PER_DAY).trim_suffix(".0")
 	elif state.phase == "paused":
@@ -350,8 +348,9 @@ func grid_screen(root: Control) -> void:
 	main.button(side, Rect2(145,253,117,37), "取消选择", deselect, false, selected == -1 and moving.x < 0)
 	main.button(side, Rect2(274,253,130,37), "库存与日志", show_log)
 	if state.eggs > 0:
-		main.button(side, Rect2(18,303,164,35), "卖蛋 · +%d" % state.egg_price(), apply.bind(state.use_egg.bind(false)), false, state.phase != "paused")
-		main.button(side, Rect2(192,303,156,35), "孵化 · %d 枚" % state.eggs, apply.bind(state.use_egg.bind(true)), false, state.phase != "paused" or not state.allows_card("chicken"))
+		var egg_busy: bool = state.phase not in ["layout","paused","running"]
+		main.button(side, Rect2(18,303,164,35), "卖蛋 · +%d" % state.egg_price(), sell_egg, false, egg_busy)
+		main.button(side, Rect2(192,303,156,35), "孵化 · %d 枚（%d%%）" % [state.eggs, roundi(state.egg_hatch_rate()*100)], hatch_egg, false, egg_busy or not state.allows_card("chicken"))
 	if state.manure > 0:
 		main.button(side, Rect2(365,303,241,35), "使用牛粪 · %d" % state.manure, select_hand.bind(-2), false, state.phase == "running")
 	var action := "开始经营" if state.phase == "layout" else ("继续经营" if state.phase == "paused" else "暂停经营 · 空格")
@@ -431,6 +430,18 @@ func clear_preview() -> void:
 			glow.hide()
 
 
+func cell_gui_input(event: InputEvent, cell: Vector2i) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		var entry := state.board.at(cell)
+		var label := Data.card_name(entry["id"]) if not entry.is_empty() else ""
+		if state.return_to_hand(cell):
+			selected = -1
+			moving = Vector2i(-1,-1)
+			message = "%s 已收回手牌。" % label
+			changed()
+		get_viewport().set_input_as_handled()
+
+
 func click_cell(cell: Vector2i) -> void:
 	message = ""
 	if selected == -2:
@@ -460,10 +471,7 @@ func click_cell(cell: Vector2i) -> void:
 				message = "肥料只能施给符合条件的作物。" if card["id"] == "fertilizer" else "这个位置不能使用所选卡。检查占地、冷却或补位范围。"
 	else:
 		var entry := state.board.at(cell)
-		if state.hatch_nest(cell):
-			sprout_at = entry.origin
-			message = "%s已入栏。" % Data.card_name(entry.id)
-		elif not entry.is_empty() and state.phase == "layout":
+		if not entry.is_empty() and state.phase == "layout":
 			moving = entry["origin"]
 			var shape: Vector2i = entry["shape"]
 			rotated = shape != Data.dims(entry["id"], false)
@@ -681,6 +689,22 @@ func settlement_screen(root: Control) -> void:
 func save_now() -> void:
 	main.write_save()
 	render()
+
+
+func sell_egg() -> void:
+	if state.use_egg(false):
+		message = state.last_result
+		changed()
+	else:
+		message = "现在无法卖蛋。"
+
+
+func hatch_egg() -> void:
+	if state.use_egg(true):
+		message = state.last_result
+		changed()
+	else:
+		message = "现在无法孵化：确认鸡蛋数量与流派限制。"
 
 
 func apply(action: Callable) -> void:

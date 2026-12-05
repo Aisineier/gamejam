@@ -53,6 +53,7 @@ var pause_reasons: Array = []
 var story_queue: Array = []
 var story_page := 0
 var result := ""
+var last_result := ""
 var ending_seen := false
 var final_home := ""
 var results: Array = []
@@ -414,8 +415,6 @@ func can_place_card(uid: int, cell: Vector2i, rotated: bool) -> bool:
 	var card := hand_card(uid)
 	if card.is_empty() or Data.TOOLS.has(card["id"]) or phase not in ["layout","paused"]:
 		return false
-	if phase == "paused" and Data.FACILITIES.has(card["id"]):
-		return false
 	var shape := Data.dims(card["id"], rotated)
 	if phase == "paused" and not Data.CROPS.has(card["id"]):
 		var area := Rect2i(cell, shape)
@@ -428,20 +427,28 @@ func place_card(uid: int, cell: Vector2i, rotated: bool = false) -> bool:
 	if not can_place_card(uid, cell, rotated):
 		return false
 	var card := hand_card(uid)
-	var entry := board.place(card["id"], Data.dims(card["id"], rotated), cell, clock())
-	if Data.ANIMALS.has(card["id"]):
-		entry["in_nest"] = true
+	board.place(card["id"], Data.dims(card["id"], rotated), cell, clock())
 	hand.erase(card)
 	note("%s已上场，手牌消耗 1 张。" % Data.card_name(card["id"]))
 	return true
 
 
-func hatch_nest(cell: Vector2i) -> bool:
-	var entry := board.at(cell)
-	if phase not in ["layout","paused"] or not entry.get("in_nest",false):
+func return_to_hand(cell: Vector2i) -> bool:
+	if phase != "layout":
 		return false
-	entry["in_nest"] = false
-	note("%s已孵化入栏。" % Data.card_name(entry.id))
+	var entry := board.at(cell)
+	if entry.is_empty():
+		return false
+	var id: String = entry["id"]
+	var area := board.area_of(entry)
+	board.entries.erase(entry)
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			board.refill.erase(Vector2i(x, y))
+			board.crop_refill.erase(Vector2i(x, y))
+	hand.append({"id": id, "uid": next_uid, "ready": clock()})
+	next_uid += 1
+	note("%s已收回手牌。" % Data.card_name(id))
 	return true
 
 
@@ -617,7 +624,7 @@ func harvest(entry: Dictionary, fraction: float = 1.0) -> void:
 	if developments.has("greenhouse") and area.get_area() == 1:
 		factor += 0.20
 	if archetype == "mixed":
-		if neighbors.any(func(other: Dictionary) -> bool: return Data.ANIMALS.has(other["id"]) and not other.get("in_nest",false)):
+		if neighbors.any(func(other: Dictionary) -> bool: return Data.ANIMALS.has(other["id"])):
 			factor += [0.10,0.15,0.20][level - 1]
 		factor += [0.0,0.05,0.08][level - 1]
 	var earned := maxi(0, roundi(gain * factor * price_rate() * fraction))
@@ -645,7 +652,7 @@ func feed_price() -> int:
 
 
 func animal_count() -> int:
-	return board.entries.filter(func(item: Dictionary) -> bool: return Data.ANIMALS.has(item["id"]) and not item.get("in_nest",false)).size()
+	return board.entries.filter(func(item: Dictionary) -> bool: return Data.ANIMALS.has(item["id"])).size()
 
 
 func animal_payout(entry: Dictionary, active_count: int, fraction: float = 1.0) -> int:
@@ -667,7 +674,7 @@ func animal_payout(entry: Dictionary, active_count: int, fraction: float = 1.0) 
 func tick_animals() -> void:
 	var active := animal_count()
 	for entry in board.entries.duplicate():
-		if not Data.ANIMALS.has(entry["id"]) or entry.get("in_nest",false):
+		if not Data.ANIMALS.has(entry["id"]):
 			continue
 		entry["age"] += 1
 		var id: String = entry["id"]
@@ -704,18 +711,26 @@ func egg_price() -> int:
 
 
 func use_egg(hatch: bool) -> bool:
-	if phase != "paused" or eggs <= 0 or (hatch and not allows_card("chicken")):
+	if phase not in ["layout","paused","running"] or eggs <= 0 or (hatch and not allows_card("chicken")):
 		return false
 	eggs -= 1
 	if not hatch:
-		earn(egg_price(), "goods")
-		note("鸡蛋售出。")
-	elif rng.randf() < (0.5 if archetype == "animal" and mastery("animal") >= 2 else 0.3):
+		var price := egg_price()
+		earn(price, "goods")
+		last_result = "鸡蛋售出 +%d 金币。" % price
+		note(last_result)
+	elif rng.randf() < egg_hatch_rate():
 		give_card("chicken")
-		note("鸡蛋孵化成功，鸡卡已入手。")
+		last_result = "孵化成功，鸡卡已入手。"
+		note(last_result)
 	else:
-		note("鸡蛋孵化失败。")
+		last_result = "孵化失败，消耗鸡蛋 1 枚。"
+		note(last_result)
 	return true
+
+
+func egg_hatch_rate() -> float:
+	return 0.5 if archetype == "animal" and mastery("animal") >= 2 else 0.3
 
 
 func produce(id: String, area: Rect2i) -> void:
@@ -774,7 +789,7 @@ func tool_target_valid(id: String, entry: Dictionary) -> bool:
 	if entry.is_empty():
 		return false
 	var crop := Data.CROPS.has(entry["id"])
-	var animal: bool = Data.ANIMALS.has(entry["id"]) and not entry.get("in_nest",false)
+	var animal: bool = Data.ANIMALS.has(entry["id"])
 	match id:
 		"fertilizer": return crop and entry["fertilized"] < (2 if archetype == "crop" and mastery("crop") == 3 else 1) and cycle(entry) > 1
 		"pesticide", "herbicide": return crop
@@ -955,6 +970,8 @@ func restore_state(state: Dictionary) -> bool:
 	var schedule := event_order.duplicate()
 	for field in SAVE_FIELDS:
 		set(field, state[field])
+	for entry in board.entries:
+		entry.erase("in_nest")
 	event_order = event_order + schedule.slice(event_order.size())
 	endless_year = maxi(1,state.get("endless_year",1))
 	day_fraction = clampf(state.get("day_fraction",0.0),0,0.999999)
