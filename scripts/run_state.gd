@@ -832,7 +832,7 @@ func use_item(uid: int, target: Vector2i = Vector2i(-1, -1), automatic: bool = f
 	var entry := board.at(target)
 	if not tool_target_valid(id, entry):
 		return false
-	if id in ["fertilizer","fatten"]:
+	if id in ["fertilizer","fatten","fodder"]:
 		hand.erase(card)
 	else:
 		card["ready"] = clock() + Data.TOOLS[id][1]
@@ -990,7 +990,9 @@ func restore_state(state: Dictionary) -> bool:
 	rng.state = state["rng_state"]
 	held_cards = state.get("held_cards",[]).duplicate(true)
 	for card in hand + held_cards:
-		if card["id"] in ["fertilizer","fatten"]:
+		if card.id == "fodder":
+			card.erase("bound")
+		if card["id"] in ["fertilizer","fatten","fodder"]:
 			card["ready"] = -1
 	if phase != "style":
 		align_hand()

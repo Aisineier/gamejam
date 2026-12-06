@@ -253,7 +253,7 @@ func card_details(id: String) -> String:
 		return "%s  ·  %d 天出栏\n出栏 %d − 饲料 %d ≈ 净 %d\n%s" % [size_text,grow,spec[4],fee,spec[4] - fee,spec[6]]
 	if Data.FACILITIES.has(id):
 		return "占位 1×1\n%s" % Data.FACILITIES[id][3]
-	if id in ["fertilizer","fatten"]:
+	if id in ["fertilizer","fatten","fodder"]:
 		return "一次性 · 不占地\n%s" % Data.TOOLS[id][3]
 	return "冷却 %d 天  ·  不占地\n%s" % [Data.TOOLS[id][1],Data.TOOLS[id][3]]
 
@@ -495,7 +495,7 @@ func select_hand(uid: int) -> void:
 	if card.get("id") in ["fodder","abacus"]:
 		if state.bind_tool(uid,Vector2i(-1,-1)):
 			if card["id"] == "fodder":
-				message = "草料已绑定，冷却就绪时自动补充 12 饲料。"
+				message = "草料已用完，饲料库存 +12。"
 			selected = -1
 		else:
 			message = "这张道具现在无法使用。"
@@ -742,5 +742,5 @@ func sell_inventory() -> void:
 
 func show_rules() -> void:
 	var frame: Panel = main.modal("如何经营","九宫田",430)
-	main.paragraph(frame,Rect2(32,116,596,220),"每季选定重点发展方向。每月有六轮免费选牌，额外轮次花费从十金币起逐次翻倍，再把手牌摆进田块。点击手牌和格子查看放置轮廓。大件可以旋转。\n\n每 2 秒过一天，空格暂停或继续。冷却中的道具可拖到目标格，锄头需手动确认。作物自动反复收获，动物出栏后可用另一张卡补位，锄头也能清作物格。肥料、育肥散成功使用后消耗一张，其他道具按天冷却。\n\n每季末选一次村庄发展并清空手牌。十二个月后按金币评级：B 级 8000，A 级 11000，S 级 14000。",17)
+	main.paragraph(frame,Rect2(32,116,596,220),"每季选定重点发展方向。每月有六轮免费选牌，额外轮次花费从十金币起逐次翻倍，再把手牌摆进田块。点击手牌和格子查看放置轮廓。大件可以旋转。\n\n每 2 秒过一天，空格暂停或继续。冷却中的道具可拖到目标格，锄头需手动确认。作物自动反复收获，动物出栏后可用另一张卡补位，锄头也能清作物格。草料、肥料和育肥散成功使用后消耗一张，其他道具按天冷却。\n\n每季末选一次村庄发展并清空手牌。十二个月后按金币评级：B 级 8000，A 级 11000，S 级 14000。",17)
 	main.button(frame,Rect2(459,357,169,44),"返回九宫田",main.close_modal).grab_focus()
